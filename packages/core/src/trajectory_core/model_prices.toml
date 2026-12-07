@@ -19,10 +19,12 @@
 # is priced on its own input tokens, so a long call pays the higher rate and the calls
 # around it do not, which is how the providers bill it.
 #
-# What the estimate leaves out, on purpose: prompt cache discounts (OpenAI caches long
-# prompts automatically, so for those models this is an upper bound), batch discounts,
-# data residency multipliers, negotiated discounts and server side tool fees. A model with
-# no entry is reported as unpriced, never as free.
+# What the estimate leaves out, on purpose: prompt cache discounts, batch discounts, data
+# residency multipliers, negotiated discounts and server side tool fees. A model with no
+# entry is reported as unpriced, never as free.
+#
+# OpenAI and Gemini models are left unpriced for now: their pricing pages could not be read
+# completely enough to record the long context rates with a source and a date.
 
 version = "2026-12-07"
 
@@ -61,47 +63,6 @@ note = "The higher rate applies to prompts over 100,000 tokens."
 above_input_tokens = 100_000
 input_usd_per_mtok = 0.50
 output_usd_per_mtok = 2.50
-
-# ---------------------------------------------------------------------------- OpenAI
-
-[[price]]
-models = ["openai/gpt-6.2-astra", "gpt-6.2-astra"]
-input_usd_per_mtok = 8.00
-output_usd_per_mtok = 40.00
-source = "https://developers.openai.com/api/docs/pricing"
-as_of = 2026-12-06
-note = "Standard tier. The page calls 272K input tokens the edge of short context."
-
-[price.long_context]
-above_input_tokens = 272_000
-input_usd_per_mtok = 16.00
-output_usd_per_mtok = 60.00
-
-[[price]]
-models = ["openai/gpt-6.2-sol", "gpt-6.2-sol"]
-input_usd_per_mtok = 2.00
-output_usd_per_mtok = 10.00
-source = "https://developers.openai.com/api/docs/pricing"
-as_of = 2026-12-06
-note = "Standard tier. The page calls 272K input tokens the edge of short context."
-
-[price.long_context]
-above_input_tokens = 272_000
-input_usd_per_mtok = 4.00
-output_usd_per_mtok = 15.00
-
-[[price]]
-models = ["openai/gpt-6-luna", "gpt-6-luna"]
-input_usd_per_mtok = 0.10
-output_usd_per_mtok = 0.50
-source = "https://developers.openai.com/api/docs/pricing"
-as_of = 2026-12-06
-note = "Standard tier. The page calls 272K input tokens the edge of short context."
-
-[price.long_context]
-above_input_tokens = 272_000
-input_usd_per_mtok = 0.20
-output_usd_per_mtok = 0.75
 
 # ------------------------------------------------------------- no per token charge
 
