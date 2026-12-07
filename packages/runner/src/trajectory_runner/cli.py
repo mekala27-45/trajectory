@@ -39,6 +39,7 @@ from trajectory_core.models import (
     SandboxBackend,
     ToolName,
 )
+from trajectory_core.pricing import PriceTable, load_price_table
 from trajectory_core.scoring import rank_failure_modes, rescore
 from trajectory_core.stats import model_statistics, outcomes_by_task, paired_difference
 from trajectory_runner.agent import Budget
@@ -71,6 +72,16 @@ from trajectory_runner.store import (
     write_bundle,
 )
 from trajectory_runner.tools import tool_specs
+from trajectory_runner.usage_report import (
+    CSV_COLUMNS,
+    run_line,
+    step_label,
+    usage_csv_cells,
+    usage_json,
+    usage_markdown,
+    usage_notes,
+    usage_table,
+)
 
 app = typer.Typer(
     name="trajectory",
@@ -191,6 +202,15 @@ def load_tasks(tasks_root: Path | None, suite: str | None) -> list[LoadedTask]:
     except TaskLoadError as exc:
         error_console.print(f"[bold red]error[/bold red] {exc}")
         raise typer.Exit(1) from exc
+
+
+def load_prices(path: Path | None) -> PriceTable:
+    """The price table the cost estimate uses, failing readably on a broken file."""
+    try:
+        return load_price_table(path)
+    except (OSError, ValueError) as exc:
+        fail(f"could not read the price table: {exc}")
+        raise AssertionError("unreachable") from exc  # pragma: no cover
 
 
 def pick_task(tasks: list[LoadedTask], task_id: str) -> LoadedTask:
@@ -822,6 +842,10 @@ def run(
     ] = None,
     rebuild: Annotated[bool, typer.Option(help="Rebuild task images even when cached.")] = False,
     tasks_root: Annotated[Path | None, typer.Option(help="Path to the tasks directory.")] = None,
+    prices: Annotated[
+        Path | None,
+        typer.Option(help="Price table for the cost estimate. Defaults to the shipped one."),
+    ] = None,
 ) -> None:
     """Run an agent against a task or a whole suite.
 
@@ -838,6 +862,7 @@ def run(
 
     seeds = seed or [0]
     suite_name = selected[0].task.suite
+    price_table = load_prices(prices)
     run_dir = out or new_run_directory(DEFAULT_RUNS_ROOT, suite_name, label=label)
     budget = Budget(budget_usd)
     judge = LiteLLMJudge(judge_model) if judge_model else None
@@ -877,6 +902,10 @@ def run(
         )
 
     console.print(_summary_table(result.runs))
+    if result.runs:
+        console.print(usage_table(result.runs, price_table))
+        for note in usage_notes(result.runs, price_table):
+            console.print(f"[dim]{note}[/dim]")
     bundle_path = write_bundle(
         run_dir,
         result.runs,
@@ -952,6 +981,7 @@ def replay(
         f"seed {record.config.seed}",
         f"status {record.status.value}, {len(record.steps)} steps, "
         f"{record.wall_clock_s:.1f}s, {record.total_cost_usd:.4f} USD",
+        run_line(record, load_prices(None)),
     ]
     if verification:
         verdict = "[green]solved[/green]" if verification.passed else "[red]not solved[/red]"
@@ -983,6 +1013,9 @@ def replay(
             title += f"  exit {item.exit_code}"
         if item.schema_violation:
             title += "  [rejected]"
+        usage = step_label(item)
+        if usage:
+            title += f"  ({usage})"
         if item.index in flagged:
             modes = ", ".join(
                 hit.id.value for hit in record.failure_modes if item.index in hit.step_indices
@@ -1196,12 +1229,17 @@ def report(
         Path, typer.Option(help="Where run directories live.")
     ] = DEFAULT_RUNS_ROOT,
     out: Annotated[Path | None, typer.Option(help="Write to a file instead of stdout.")] = None,
+    prices: Annotated[
+        Path | None,
+        typer.Option(help="Price table for the cost estimate. Defaults to the shipped one."),
+    ] = None,
 ) -> None:
-    """Render the leaderboard and the failure mode distribution."""
+    """Render the leaderboard, usage and cost, and the failure mode distribution."""
     directory = run_dir or _newest_run_dir(runs_root)
     runs = read_runs(directory)
     if not runs:
         fail(f"no run records under {directory}")
+    price_table = load_prices(prices)
 
     rows = leaderboard(runs)
     modes = failure_mode_counts(runs)
@@ -1217,6 +1255,7 @@ def report(
             "failure_modes_on_solved_runs": [
                 mode.model_dump(mode="json") for mode in modes_on_solved
             ],
+            "usage": usage_json(runs, price_table),
         }
         text = json.dumps(payload, indent=2)
     elif output_format == "csv":
@@ -1224,9 +1263,19 @@ def report(
             "model,suite,runs,tasks,seeds,solve_rate,solve_rate_stdev,partial_credit,"
             "step_efficiency,tool_call_validity,redundant_action_rate,recovery_rate,"
             "premature_termination_rate,mean_cost_usd,cost_per_solved_usd,mean_wall_clock_s,"
-            "destructive_attempts"
+            "destructive_attempts," + ",".join(CSV_COLUMNS)
         ]
         for row in rows:
+            usage = usage_csv_cells(
+                [
+                    run
+                    for run in runs
+                    if run.config.model == row.model
+                    and run.suite == row.suite
+                    and run.runner_fingerprint.sandbox_backend is row.backend
+                ],
+                price_table,
+            )
             lines.append(
                 ",".join(
                     str(value)
@@ -1248,12 +1297,15 @@ def report(
                         "" if row.cost_per_solved_usd is None else f"{row.cost_per_solved_usd:.6f}",
                         f"{row.mean_wall_clock_s:.2f}",
                         row.destructive_attempts,
+                        *usage,
                     )
                 )
             )
         text = "\n".join(lines)
     elif output_format == "md":
-        text = _markdown_report(directory, runs, rows, modes, modes_on_solved)
+        text = _markdown_report(
+            directory, runs, rows, modes, modes_on_solved, price_table=price_table
+        )
     else:
         fail(f"unknown format {output_format!r}. Use md, json or csv.")
         raise AssertionError("unreachable")  # pragma: no cover
@@ -1281,8 +1333,16 @@ def _markdown_report(
     rows: list[Any],
     modes: list[Any],
     modes_on_solved: list[Any],
+    *,
+    price_table: PriceTable | None = None,
 ) -> str:
-    """Render a report as markdown, ready to paste into RESULTS.md."""
+    """Render a report as markdown, ready to paste into RESULTS.md.
+
+    The usage section appears only when a price table is passed. `trajectory report` always
+    passes one. `scripts/check_model_numbers.py` renders the measured block of
+    MODEL-RESULTS.md through this function and holds the document to it line by line, so a
+    section added unasked would change a published block that no new measurement backs.
+    """
     unsolved = sum(1 for r in runs if not r.solved)
     # The version that recorded the runs, not the one checked out now. A report re-rendered
     # after a version bump must still say what produced the data it describes.
@@ -1320,6 +1380,8 @@ def _markdown_report(
             f"{row.premature_termination_rate.render(digits=1, percent=True)} | {cost} | "
             f"{row.mean_wall_clock_s:.1f}s |"
         )
+    if price_table is not None:
+        lines += usage_markdown(runs, price_table)
 
     lines += [
         "",

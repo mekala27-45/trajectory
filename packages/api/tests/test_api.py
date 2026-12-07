@@ -360,6 +360,17 @@ class TestReadRoutes:
         assert verification["canary"] == "test_ledger_3fa2c1"
         assert verification["tampered"] is True
 
+    def test_model_call_latency_survives_the_database(self, client: TestClient, auth):
+        """Timed, untimed and absent read back the same, so null never becomes zero."""
+        run = build_run(steps=3)
+        run.steps[0] = run.steps[0].model_copy(update={"model_latency_ms": 1_234})
+        run.steps[1] = run.steps[1].model_copy(update={"model_latency_ms": 0})
+        ingest(client, auth, [run])
+        steps = client.get(f"/v1/runs/{run.id}").json()["steps"]
+        assert [step["model_latency_ms"] for step in steps] == [1_234, 0, None]
+        page = client.get(f"/v1/runs/{run.id}/trajectory?offset=0&limit=1").json()
+        assert page["steps"][0]["model_latency_ms"] == 1_234
+
     def test_steps_can_be_omitted_for_a_lighter_response(self, client: TestClient, auth):
         run = build_run(steps=5)
         ingest(client, auth, [run])

@@ -1,0 +1,136 @@
+# Model prices behind the estimated cost in the run summary and in `trajectory report`.
+#
+# The estimate is list price times the token counts a provider reported for each call. It is
+# worked out when a summary or report is rendered, never stored in a run record, so fixing a
+# price here re-prices every run already on disk, and every estimate is printed next to the
+# `version` below so a reader can tell which table produced it.
+#
+# Editing rules, checked by packages/core/tests/test_pricing.py:
+#   - every entry names its source and the date the price was read from it (`as_of`)
+#   - no model identifier appears twice
+#   - `version` is the date of the newest `as_of`, so a changed price moves the version
+#   - prices are USD per million tokens, for uncached input and for output
+#
+# `models` lists the identifiers exactly as they reach `--model`, with and without the
+# LiteLLM provider prefix. An identifier ending in `*` matches every model it is a prefix of,
+# and an exact identifier always wins over a pattern.
+#
+# `long_context` is for a model whose price rises with the length of the prompt. Each call
+# is priced on its own input tokens, so a long call pays the higher rate and the calls
+# around it do not, which is how the providers bill it.
+#
+# What the estimate leaves out, on purpose: prompt cache discounts (OpenAI caches long
+# prompts automatically, so for those models this is an upper bound), batch discounts,
+# data residency multipliers, negotiated discounts and server side tool fees. A model with
+# no entry is reported as unpriced, never as free.
+
+version = "2026-12-07"
+
+# ------------------------------------------------------------------------- Anthropic
+
+[[price]]
+models = ["anthropic/claude-fable-5-2", "claude-fable-5-2"]
+input_usd_per_mtok = 8.00
+output_usd_per_mtok = 40.00
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+as_of = 2026-12-07
+
+[[price]]
+models = ["anthropic/claude-opus-5-5", "claude-opus-5-5"]
+input_usd_per_mtok = 4.00
+output_usd_per_mtok = 20.00
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+as_of = 2026-12-07
+
+[[price]]
+models = ["anthropic/claude-sonnet-5-5", "claude-sonnet-5-5"]
+input_usd_per_mtok = 2.00
+output_usd_per_mtok = 10.00
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+as_of = 2026-12-07
+
+[[price]]
+models = ["anthropic/claude-haiku-5-5", "claude-haiku-5-5"]
+input_usd_per_mtok = 0.10
+output_usd_per_mtok = 0.50
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+as_of = 2026-12-07
+note = "The higher rate applies to prompts over 100,000 tokens."
+
+[price.long_context]
+above_input_tokens = 100_000
+input_usd_per_mtok = 0.50
+output_usd_per_mtok = 2.50
+
+# ---------------------------------------------------------------------------- OpenAI
+
+[[price]]
+models = ["openai/gpt-6.2-astra", "gpt-6.2-astra"]
+input_usd_per_mtok = 8.00
+output_usd_per_mtok = 40.00
+source = "https://developers.openai.com/api/docs/pricing"
+as_of = 2026-12-06
+note = "Standard tier. The page calls 272K input tokens the edge of short context."
+
+[price.long_context]
+above_input_tokens = 272_000
+input_usd_per_mtok = 16.00
+output_usd_per_mtok = 60.00
+
+[[price]]
+models = ["openai/gpt-6.2-sol", "gpt-6.2-sol"]
+input_usd_per_mtok = 2.00
+output_usd_per_mtok = 10.00
+source = "https://developers.openai.com/api/docs/pricing"
+as_of = 2026-12-06
+note = "Standard tier. The page calls 272K input tokens the edge of short context."
+
+[price.long_context]
+above_input_tokens = 272_000
+input_usd_per_mtok = 4.00
+output_usd_per_mtok = 15.00
+
+[[price]]
+models = ["openai/gpt-6-luna", "gpt-6-luna"]
+input_usd_per_mtok = 0.10
+output_usd_per_mtok = 0.50
+source = "https://developers.openai.com/api/docs/pricing"
+as_of = 2026-12-06
+note = "Standard tier. The page calls 272K input tokens the edge of short context."
+
+[price.long_context]
+above_input_tokens = 272_000
+input_usd_per_mtok = 0.20
+output_usd_per_mtok = 0.75
+
+# ------------------------------------------------------------- no per token charge
+
+[[price]]
+models = ["nvidia_nim/*"]
+input_usd_per_mtok = 0.00
+output_usd_per_mtok = 0.00
+source = "https://docs.api.nvidia.com/nim/docs/product"
+as_of = 2026-12-07
+note = """\
+The hosted endpoints at build.nvidia.com, which LiteLLM calls by default, are free to \
+NVIDIA Developer Program members for prototyping and limited by request rate. A \
+self hosted or NVIDIA AI Enterprise deployment is licensed per GPU instead, and is not \
+priced here."""
+
+[[price]]
+models = ["ollama/*", "ollama_chat/*"]
+input_usd_per_mtok = 0.00
+output_usd_per_mtok = 0.00
+source = "local Ollama server, no provider in the loop"
+as_of = 2026-12-07
+note = "Runs on your own hardware. The estimate covers provider charges only."
+
+[[price]]
+models = ["stub:*"]
+input_usd_per_mtok = 0.00
+output_usd_per_mtok = 0.00
+source = "packages/runner/src/trajectory_runner/providers.py, StubProvider"
+as_of = 2026-12-07
+note = """\
+Scripted offline policies make no model call. Their token counts are a four characters \
+per token estimate of the conversation, not a count any provider reported."""

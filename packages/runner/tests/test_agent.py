@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from trajectory_core.models import RunStatus, ToolName
@@ -15,7 +17,7 @@ from trajectory_runner.agent import (
     compress,
     run_agent,
 )
-from trajectory_runner.providers import ModelReply, PlannedCall, StubProvider
+from trajectory_runner.providers import ModelReply, PlannedCall, StubProvider, ToolCall
 from trajectory_runner.sandbox import LocalSandbox
 
 ALL_TOOLS = list(ToolName)
@@ -307,6 +309,93 @@ class TestTrajectoryRecording:
         outcome = drive(sample_task, sandbox, [], provider=provider)
         assert outcome.cost_usd > 0
         assert outcome.cost_usd == pytest.approx(sum(s.cost_usd for s in outcome.steps))
+
+
+class _CannedProvider:
+    """Replays fixed replies the way an API would return them: tokens set, after a delay.
+
+    The token counts stand in for a provider's usage block. The delay is real, so the
+    latency the loop records can be checked against a floor, never an exact value.
+    """
+
+    model = "vendor/canned"
+
+    def __init__(self, replies: list[ModelReply], delay_s: float) -> None:
+        self._replies = list(replies)
+        self._delay_s = delay_s
+
+    def reply(self, messages, tools):
+        del messages, tools
+        time.sleep(self._delay_s)
+        return self._replies.pop(0)
+
+    def count_tokens(self, messages):
+        return 10
+
+    def estimate_cost(self, messages):
+        return 0.0
+
+    def context_window(self):
+        return 128_000
+
+
+def _call(index: int, name: str, **arguments: object) -> ToolCall:
+    return ToolCall(id=f"call-{index}", name=name, arguments=dict(arguments))
+
+
+class TestModelCallAccounting:
+    """Each model call's tokens, cost and latency land on exactly one step."""
+
+    DELAY_S = 0.03
+
+    def test_a_reply_with_two_tools_is_one_call_on_its_first_step(self, sample_task, sandbox):
+        provider = _CannedProvider(
+            [
+                ModelReply(
+                    thought="look first",
+                    tool_calls=[_call(0, "bash", command="ls"), _call(1, "bash", command="true")],
+                    tokens_in=1_200,
+                    tokens_out=80,
+                    cost_usd=0.004,
+                ),
+                ModelReply(
+                    thought=None,
+                    tool_calls=[_call(2, "finish", summary="done")],
+                    tokens_in=1_500,
+                    tokens_out=20,
+                    cost_usd=0.002,
+                ),
+            ],
+            delay_s=self.DELAY_S,
+        )
+        outcome = drive(sample_task, sandbox, [], provider=provider)
+        first, second, finish = outcome.steps
+        floor_ms = int(self.DELAY_S * 1000)
+
+        assert (first.tokens_in, first.tokens_out, first.cost_usd) == (1_200, 80, 0.004)
+        assert first.model_latency_ms is not None
+        assert first.model_latency_ms >= floor_ms
+
+        assert (second.tokens_in, second.tokens_out, second.cost_usd) == (0, 0, 0.0)
+        assert second.model_latency_ms is None
+
+        assert (finish.tokens_in, finish.tokens_out) == (1_500, 20)
+        assert finish.model_latency_ms is not None
+        assert finish.model_latency_ms >= floor_ms
+
+    def test_a_reply_without_a_tool_still_records_its_call(self, sample_task, sandbox):
+        provider = _CannedProvider(
+            [ModelReply(thought="hmm", tool_calls=[], tokens_in=300, tokens_out=9)]
+            * MAX_CONSECUTIVE_NO_TOOL,
+            delay_s=self.DELAY_S,
+        )
+        outcome = drive(sample_task, sandbox, [], provider=provider)
+        assert len(outcome.steps) == MAX_CONSECUTIVE_NO_TOOL
+        for step in outcome.steps:
+            assert step.tool_name == "(no tool call)"
+            assert (step.tokens_in, step.tokens_out) == (300, 9)
+            assert step.model_latency_ms is not None
+            assert step.model_latency_ms >= int(self.DELAY_S * 1000)
 
 
 class TestCompression:

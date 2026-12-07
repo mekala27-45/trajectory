@@ -144,6 +144,13 @@ overshoot. Any model
 LiteLLM can reach works, including a local Ollama server, with no code change. The package
 is not on PyPI yet, so it is run from a clone rather than installed.
 
+Every run ends with a usage table per task: model calls, tokens in and out, model latency
+with its 95th percentile, and an estimated cost at the list prices in
+[`model_prices.toml`](packages/core/src/trajectory_core/model_prices.toml), where each price
+carries its source and the date it was read. `trajectory report` adds the same per model and
+per task. [docs/metrics.md](docs/metrics.md#tokens-model-latency-and-the-estimated-cost) has
+the definitions, and what the estimate leaves out.
+
 From a checkout, `make install` then `make check`. If you have no `make`, which includes a
 default Windows install, [CONTRIBUTING.md](CONTRIBUTING.md#without-make) lists the direct
 `uv run` equivalent of every target.
