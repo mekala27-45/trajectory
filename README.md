@@ -148,6 +148,16 @@ From a checkout, `make install` then `make check`. If you have no `make`, which 
 default Windows install, [CONTRIBUTING.md](CONTRIBUTING.md#without-make) lists the direct
 `uv run` equivalent of every target.
 
+To see where a run spends its time, export OpenTelemetry spans for the run, each task, each
+step and each model call, with the model call spans following the GenAI semantic
+conventions. Off by default; [ARCHITECTURE.md](ARCHITECTURE.md#tracing) has the span tree.
+
+```bash
+uv run trajectory run --task py-failing-suite-01 --trace              # spans to stderr
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 \
+  uv run trajectory run --suite core-12 --trace --trace-exporter otlp  # to a collector
+```
+
 ## What gets measured
 
 Ten metrics per run, computed from the run record and the task it attempted, so a metric

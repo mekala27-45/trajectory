@@ -38,6 +38,7 @@ from trajectory_core.models import (
     ToolName,
 )
 from trajectory_core.scoring import rank_failure_modes, score
+from trajectory_runner import tracing
 from trajectory_runner.agent import Budget, CallBudget, RateLimiter, run_agent
 from trajectory_runner.loader import LoadedTask
 from trajectory_runner.policies import build_script
@@ -160,6 +161,14 @@ def execute(loaded: LoadedTask, config: RunConfig, options: ExecutionOptions) ->
     Returns:
         A sealed run record, scored and classified.
     """
+    with tracing.task_span(loaded.task, config) as span:
+        run = _execute(loaded, config, options)
+        tracing.record_run(span, run)
+    return run
+
+
+def _execute(loaded: LoadedTask, config: RunConfig, options: ExecutionOptions) -> Run:
+    """The body of `execute`, run inside its task span."""
     task = loaded.task
     started_at = datetime.now(UTC)
     fingerprint = RunnerFingerprint.capture(
@@ -181,7 +190,7 @@ def execute(loaded: LoadedTask, config: RunConfig, options: ExecutionOptions) ->
     log.info("run.start", run_id=run.id, task=task.id, model=config.model, seed=config.seed)
 
     try:
-        provider = build_provider(config, loaded)
+        provider = tracing.TracedProvider(build_provider(config, loaded), config)
         with build_sandbox(
             task,
             loaded.directory,
@@ -204,7 +213,7 @@ def execute(loaded: LoadedTask, config: RunConfig, options: ExecutionOptions) ->
                 budget=options.budget,
                 call_budget=options.call_budget,
                 limiter=options.limiter,
-                on_step=writer.append,
+                on_step=tracing.trace_steps(writer.append),
             )
             run.steps = outcome.steps
             run.status = outcome.status
@@ -395,6 +404,28 @@ def run_suite(
         The runs that executed, the jobs skipped because the budget ran out, and the
         total wall clock.
     """
+    with tracing.suite_span(
+        suite=jobs[0].loaded.task.suite if jobs else "empty",
+        models=[job.config.model for job in jobs],
+        jobs=len(jobs),
+        parallel=parallel,
+    ) as span:
+        result = _run_suite(
+            jobs, options, parallel=parallel, image_tags=image_tags, on_progress=on_progress
+        )
+        tracing.record_suite(span, result.runs, len(result.skipped))
+    return result
+
+
+def _run_suite(
+    jobs: Sequence[Job],
+    options: ExecutionOptions,
+    *,
+    parallel: int,
+    image_tags: dict[str, str] | None,
+    on_progress: ProgressHook | None,
+) -> SuiteResult:
+    """The body of `run_suite`, run inside its suite span."""
     started = time.monotonic()
     result = SuiteResult()
     tags = image_tags or {}
@@ -456,7 +487,8 @@ def run_suite(
             settle(job, execute_one(job))
     else:
         with ThreadPoolExecutor(max_workers=parallel, thread_name_prefix="trajectory") as pool:
-            futures = {pool.submit(execute_one, job): job for job in pending}
+            # Each worker carries the suite span's context, so its task span nests under it.
+            futures = {pool.submit(tracing.carry_context(execute_one), job): job for job in pending}
             for future in as_completed(futures):
                 settle(futures[future], future.result())
 

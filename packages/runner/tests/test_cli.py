@@ -447,3 +447,45 @@ class TestAtifCommands:
         )
         assert result.exit_code == 1
         assert "not a valid ATIF trajectory" in result.output
+
+
+def _run(out: Path, *extra: str, env: dict[str, str] | None = None) -> Invocation:
+    """One offline run of one task on the local backend, writing under `out`."""
+    return invoke(
+        "run",
+        "--task",
+        "py-failing-suite-01",
+        "--backend",
+        "local",
+        "--out",
+        str(out),
+        "--tasks-root",
+        str(REPO / "tasks"),
+        *extra,
+        env={"TRAJECTORY_ALLOW_LOCAL_SANDBOX": "1", **(env or {})},
+    )
+
+
+class TestTracing:
+    """Spans are opt in, and asking for them wrongly fails before any work starts."""
+
+    @pytest.mark.slow
+    def test_tracing_is_off_unless_asked_for(self, tmp_path: Path):
+        quiet = _run(tmp_path / "quiet", env={"TRAJECTORY_TRACING": "0"})
+        assert "tracing on" not in quiet.output
+        assert '"name": "chat stub:methodical"' not in quiet.output
+
+        traced = _run(
+            tmp_path / "traced",
+            env={"TRAJECTORY_TRACING": "1", "OTEL_TRACES_EXPORTER": "console"},
+        )
+        assert "tracing on, exporting spans with the console exporter" in traced.output
+        # The console exporter writes each span as JSON to stderr.
+        for name in ("run core-12", "task py-failing-suite-01", "chat stub:methodical"):
+            assert f'"name": "{name}"' in traced.output
+
+    def test_an_unknown_trace_exporter_is_an_error_before_anything_runs(self, tmp_path: Path):
+        result = _run(tmp_path, "--trace", "--trace-exporter", "zipkin")
+        assert result.exit_code == 1
+        assert "unknown trace exporter 'zipkin'" in result.output
+        assert not (tmp_path / "runs").exists()

@@ -261,6 +261,46 @@ Losing an afternoon of provider spend to a process that died with everything in 
 a self-inflicted wound, and so is a suite that quietly reports eleven tasks because the
 twelfth crashed.
 
+## Tracing
+
+`trajectory run --trace`, or `TRAJECTORY_TRACING=1`, exports OpenTelemetry spans for the
+whole run. It is off by default. The runner depends on the OpenTelemetry API alone, which
+creates spans that record nothing until an SDK is configured, so an untraced run pays for a
+few no-op calls and nothing else. The SDK and the OTLP exporter come with the runner's
+`tracing` extra, which `--all-extras` installs.
+
+```
+run core-12                     trajectory.suite, .jobs, .parallel, .runs, .solved, .usage.*
+  task py-failing-suite-01      trajectory.task.id, .model, .seed, .run.id, .run.status, .usage.*
+    chat claude-opus-5-5        gen_ai.operation.name, .provider.name, .request.model,
+                                .request.temperature, .request.seed, .usage.input_tokens,
+                                .usage.output_tokens, .response.finish_reasons, error.type
+    execute_tool bash           gen_ai.operation.name, .tool.name, .tool.type,
+                                trajectory.step.index, .step.exit_code
+    ...
+```
+
+The model call and tool spans follow the OpenTelemetry GenAI semantic conventions, so a
+backend that understands them shows the calls, tokens and tools without configuration. Three
+choices in it are deliberate:
+
+- Token totals on the run and task spans are `trajectory.usage.*`, not `gen_ai.usage.*`. A
+  backend that adds up `gen_ai.usage.*` over a trace would otherwise count every token twice.
+- A step span is built from the step record when it is flushed, with the duration the
+  record holds, rather than timed separately. A trace and a run record cannot disagree
+  about a step.
+- `gen_ai.request.model` is the name the provider is sent, `claude-opus-5-5` for
+  `anthropic/claude-opus-5-5`, because LiteLLM's routing prefix is already in
+  `gen_ai.provider.name`. The full identifier is kept as `trajectory.model`.
+
+The exporter is `console`, which writes spans as JSON to stderr so they never mix with the
+run table, or `otlp` over http/protobuf, configured by the standard `OTEL_EXPORTER_OTLP_*`
+variables and chosen with `--trace-exporter` or `OTEL_TRACES_EXPORTER`. Suite workers carry
+the run span's context into their threads; without that, every task of a parallel run would
+start a trace of its own. A program that embeds the runner and configures OpenTelemetry
+itself gets the same spans in its own pipeline, because the runner only falls back to the
+global provider and never replaces it.
+
 ## What is deliberately absent
 
 **No user accounts, no OAuth, no sessions.** Reads are public because the point of the

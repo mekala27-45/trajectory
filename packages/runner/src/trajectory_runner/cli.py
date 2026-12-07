@@ -41,6 +41,7 @@ from trajectory_core.models import (
 )
 from trajectory_core.scoring import rank_failure_modes, rescore
 from trajectory_core.stats import model_statistics, outcomes_by_task, paired_difference
+from trajectory_runner import tracing
 from trajectory_runner.agent import Budget
 from trajectory_runner.execute import (
     ExecutionOptions,
@@ -801,6 +802,7 @@ def _summary_table(runs: list[Run]) -> Table:
 
 @app.command()
 def run(
+    ctx: typer.Context,
     task: Annotated[str | None, typer.Option(help="Run a single task by identifier.")] = None,
     suite: Annotated[str | None, typer.Option(help="Run a whole suite.")] = None,
     model: Annotated[
@@ -816,6 +818,21 @@ def run(
     ] = 0.0,
     judge_model: Annotated[str | None, typer.Option(help="Model for the rubric judge.")] = None,
     backend: Annotated[str | None, typer.Option(help="docker or local.")] = None,
+    trace: Annotated[
+        bool,
+        typer.Option(
+            "--trace/--no-trace",
+            envvar=tracing.TRACING_ENV,
+            help="Export OpenTelemetry spans for the run, each task, step and model call.",
+        ),
+    ] = False,
+    trace_exporter: Annotated[
+        str,
+        typer.Option(
+            envvar="OTEL_TRACES_EXPORTER",
+            help="console (to stderr) or otlp (set by the OTEL_EXPORTER_OTLP_* variables).",
+        ),
+    ] = "console",
     out: Annotated[Path | None, typer.Option(help="Run directory to write into.")] = None,
     label: Annotated[
         str | None, typer.Option(help="Name the run directory instead of timestamping it.")
@@ -831,6 +848,15 @@ def run(
         fail("pass exactly one of --task or --suite.")
 
     resolved = resolve_backend(backend)
+    if trace:
+        try:
+            tracing.configure(trace_exporter)
+        except tracing.TracingUnavailableError as exc:
+            fail(str(exc))
+        # On every way out of the command, so a batching exporter is flushed even when the
+        # run fails or exits non-zero.
+        ctx.call_on_close(tracing.shutdown)
+        console.print(f"tracing on, exporting spans with the {trace_exporter} exporter")
     tasks = load_tasks(tasks_root, suite)
     selected = [pick_task(tasks, task)] if task else tasks
     if not selected:
