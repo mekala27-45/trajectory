@@ -24,6 +24,15 @@ dependencies = [
     "pyyaml>=6.0",
     "httpx>=0.28",
     "structlog>=24.4",
+    "opentelemetry-api>=1.29",
+]
+
+[project.optional-dependencies]
+# The OpenTelemetry SDK and the OTLP exporter, needed only by `trajectory run --trace`. The
+# runner itself depends on the API alone, whose spans are no-ops until an SDK is configured.
+tracing = [
+    "opentelemetry-sdk>=1.29",
+    "opentelemetry-exporter-otlp-proto-http>=1.29",
 ]
 
 [project.scripts]
