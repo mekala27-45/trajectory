@@ -99,6 +99,11 @@ export interface Step {
   tokens_in: number;
   tokens_out: number;
   cost_usd: number;
+  /**
+   * Milliseconds the model call behind this step took, on the step that carries the call's
+   * tokens. Null on the other steps of a reply, and absent from records older than the field.
+   */
+  model_latency_ms?: number | null;
   /** True when tool_output was cut at max_output_bytes. */
   truncated: boolean;
   /** True when the model called an unknown tool or supplied arguments that failed validation. */

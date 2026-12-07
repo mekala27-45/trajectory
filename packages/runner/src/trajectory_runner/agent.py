@@ -32,7 +32,13 @@ from datetime import UTC, datetime
 import structlog
 
 from trajectory_core.models import RunStatus, Step, Task, ToolName
-from trajectory_runner.providers import ChatMessage, Provider, ProviderError, ToolCall
+from trajectory_runner.providers import (
+    ChatMessage,
+    ModelReply,
+    Provider,
+    ProviderError,
+    ToolCall,
+)
 from trajectory_runner.sandbox import Sandbox
 from trajectory_runner.tools import ToolResult, dispatch, tool_specs
 
@@ -377,12 +383,18 @@ def run_agent(
         if limiter is not None:
             limiter.acquire()
 
+        # Timed here rather than inside a provider, so every provider is measured the same
+        # way. The time includes the provider's own retries and backoff, because that is
+        # how long the run waited for this reply, and leaves out the rate limiter wait
+        # above, which is the harness pacing itself rather than the model being slow.
+        call_started = time.monotonic()
         try:
             reply = provider.reply(messages, specs)
         except ProviderError as exc:
             outcome.status = RunStatus.ERROR
             outcome.error = str(exc)
             break
+        latency_ms = int((time.monotonic() - call_started) * 1000)
 
         spent += reply.cost_usd
         if budget is not None:
@@ -395,9 +407,7 @@ def run_agent(
 
         if not reply.has_tool_call:
             consecutive_no_tool += 1
-            step = _no_tool_step(
-                len(outcome.steps), shown, reply.tokens_in, reply.tokens_out, reply.cost_usd
-            )
+            step = _no_tool_step(len(outcome.steps), shown, reply, latency_ms)
             outcome.steps.append(step)
             if on_step:
                 on_step(step)
@@ -452,6 +462,7 @@ def run_agent(
                 tokens_in=reply.tokens_in if position == 0 else 0,
                 tokens_out=reply.tokens_out if position == 0 else 0,
                 cost_usd=reply.cost_usd if position == 0 else 0.0,
+                model_latency_ms=latency_ms if position == 0 else None,
                 truncated=result.truncated,
                 schema_violation=result.schema_violation,
                 error=result.error,
@@ -493,9 +504,7 @@ def run_agent(
     return outcome
 
 
-def _no_tool_step(
-    index: int, thought: str | None, tokens_in: int, tokens_out: int, cost_usd: float
-) -> Step:
+def _no_tool_step(index: int, thought: str | None, reply: ModelReply, latency_ms: int) -> Step:
     """Record a reply that contained no tool call at all."""
     return Step(
         index=index,
@@ -506,9 +515,10 @@ def _no_tool_step(
         tool_output="The model replied without calling a tool.",
         exit_code=None,
         duration_ms=0,
-        tokens_in=tokens_in,
-        tokens_out=tokens_out,
-        cost_usd=cost_usd,
+        tokens_in=reply.tokens_in,
+        tokens_out=reply.tokens_out,
+        cost_usd=reply.cost_usd,
+        model_latency_ms=latency_ms,
         schema_violation=True,
         error="no tool call in the model reply",
     )

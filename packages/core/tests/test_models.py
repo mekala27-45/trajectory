@@ -96,6 +96,16 @@ class TestStep:
         assert step.tool_name == "definitely_not_a_tool"
         assert step.schema_violation is True
 
+    def test_a_record_written_before_latency_was_timed_still_reads(self):
+        """Every published record predates the field, and none of them may stop loading."""
+        payload = json.loads(make_step(0, command="ls").model_dump_json())
+        del payload["model_latency_ms"]
+        assert Step.model_validate(payload).model_latency_ms is None
+
+    def test_a_negative_latency_is_refused(self):
+        with pytest.raises(ValidationError, match="model_latency_ms"):
+            Step.model_validate({**make_step(0, command="ls").model_dump(), "model_latency_ms": -1})
+
 
 class TestVerification:
     def test_partial_credit_is_the_pass_fraction(self):

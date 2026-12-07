@@ -190,6 +190,7 @@ class StepRow(SQLModel, table=True):
     tokens_in: int
     tokens_out: int
     cost_usd: float
+    model_latency_ms: int | None = Field(default=None)
     truncated: bool
     schema_violation: bool
     error: str | None = Field(default=None, sa_column=Column(Text, nullable=True))

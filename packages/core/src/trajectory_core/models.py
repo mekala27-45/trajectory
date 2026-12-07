@@ -479,6 +479,16 @@ class Step(StrictModel):
     cost_usd: float = Field(
         default=0.0, ge=0.0, description="Provider cost attributed to this step."
     )
+    model_latency_ms: int | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Wall clock milliseconds the model call behind this step took, retries "
+            "included, recorded on the step that carries the call's tokens. Null on the "
+            "other steps of a reply that asked for several tools, and on records written "
+            "before the harness measured it, so a null is never read as a fast call."
+        ),
+    )
     truncated: bool = Field(
         default=False, description="True when tool_output was cut at max_output_bytes."
     )

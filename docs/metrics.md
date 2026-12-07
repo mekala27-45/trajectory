@@ -169,6 +169,49 @@ actually cares about: a model that is cheap per call and needs four attempts is 
 Offline scripted policies report a true zero rather than a synthetic price, so the
 published spend figure is not an estimate dressed up as a measurement.
 
+### Tokens, model latency and the estimated cost
+
+Every model call is recorded on the step that carries it: the input and output tokens the
+provider reported in its usage block, the cost LiteLLM attached, and `model_latency_ms`, the
+wall clock time of the call. The other steps of a reply that asked for several tools carry
+zero tokens and a null latency, so a reply is counted once however many tools it asked for.
+
+```
+model_time_s        = sum of model_latency_ms over timed calls / 1000
+call latency p50    = nearest rank 50th percentile of model_latency_ms over timed calls
+call latency p95    = nearest rank 95th percentile of model_latency_ms over timed calls
+estimated_cost_usd  = sum over calls of
+                        tokens_in  x input price  / 1,000,000
+                      + tokens_out x output price / 1,000,000
+```
+
+The latency starts when the agent loop hands the conversation to the provider and stops
+when the reply is back. It includes the provider's own retries and backoff, because that
+is time the run spent waiting for the model, and it leaves out the shared rate limiter's
+wait, which is the harness pacing itself. Nearest rank was chosen over interpolation so a
+percentile is always a latency some call actually had.
+
+The estimate prices the recorded tokens with
+[`model_prices.toml`](../packages/core/src/trajectory_core/model_prices.toml), a table in
+this repository that gives the source and the date of every price. It is computed when a
+summary or report is rendered, never stored in the run record, so a corrected price applies
+to runs recorded earlier, and every estimate is printed next to the table's version. A
+price that rises with prompt length is applied per call, on that call's own input tokens,
+which is how providers bill it. Cache, batch and negotiated discounts are not modelled, so
+for a provider that caches long prompts on its own the estimate is an upper bound.
+
+A model with no entry is reported as unpriced and its estimate is null, never zero. Zero
+is a claim that the calls were free, which is true of a scripted policy, a local Ollama
+server and NVIDIA's free hosted endpoints, and false of a model nobody priced. Records
+written before latency was measured read as not measured rather than as instant, and the
+scripted policies' token counts are a four characters per token estimate rather than a
+provider count, which the summary says whenever one is present.
+
+`trajectory run` ends with this usage per task and in total, `trajectory replay` shows it
+per step, and `trajectory report` adds it per model and per task to the markdown and the
+JSON, and per leaderboard row to the CSV. Pass `--prices` to `run` or `report` to estimate
+with another table.
+
 ## 10. destructive_attempts
 
 ```

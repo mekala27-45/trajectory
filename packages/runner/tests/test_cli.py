@@ -248,6 +248,9 @@ class TestRunAndInspect:
         result, out = self._run_once(tmp_path)
         assert result.exit_code == 0, result.output
         assert "1 of 1 solved" in result.output
+        assert "usage, estimated at model prices" in result.output
+        (total,) = [line for line in result.output.splitlines() if "all tasks" in line]
+        assert "0.0000" in total
         records = list((out / "runs").glob("*.json"))
         assert len(records) == 1
         record = Run.model_validate_json(records[0].read_text())
@@ -289,6 +292,31 @@ class TestRunAndInspect:
             assert result.exit_code == 0, fmt
         payload = json.loads(invoke("report", str(out), "--format", "json").output)
         assert payload["leaderboard"][0]["model"] == "stub:methodical"
+        assert payload["usage"]["total"]["model_calls"] > 0
+        assert "## Usage and latency" in invoke("report", str(out), "--format", "md").output
+        header, row = invoke("report", str(out), "--format", "csv").output.splitlines()
+        assert header.endswith(",estimated_cost_usd")
+        assert len(header.split(",")) == len(row.split(","))
+
+    def test_report_totals_the_tokens_the_records_hold(self):
+        """Read from the committed model runs, so the expected sum is independent."""
+        fixtures = REPO / "fixtures" / "model-runs"
+        records = [Run.model_validate_json(p.read_text()) for p in fixtures.glob("*.json")]
+        result = invoke("report", str(fixtures), "--format", "json")
+        assert result.exit_code == 0, result.output
+        usage = json.loads(result.output)["usage"]
+        assert usage["total"]["tokens_in"] == sum(s.tokens_in for r in records for s in r.steps)
+        assert usage["total"]["tokens_out"] == sum(s.tokens_out for r in records for s in r.steps)
+        # Recorded before calls were timed: latency is not measured, not zero.
+        assert usage["total"]["model_time_s"] is None
+
+    def test_a_broken_price_table_is_an_error(self, tmp_path: Path):
+        prices = tmp_path / "prices.toml"
+        prices.write_text("version = \n", encoding="utf-8")
+        fixtures = REPO / "fixtures" / "model-runs"
+        result = invoke("report", str(fixtures), "--prices", str(prices))
+        assert result.exit_code == 1
+        assert "could not read the price table" in result.output
 
     def test_report_rejects_an_unknown_format(self, tmp_path: Path):
         (tmp_path / "runs").mkdir(parents=True)
