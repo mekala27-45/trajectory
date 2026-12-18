@@ -1,7 +1,10 @@
-# trajectory
+# Trajectory
 
-Evaluation harness for coding agents. Runs agents against containerized tasks with hidden
-tests, and scores the trajectory, not just the outcome.
+**Would switching coding agents break tasks that work today?** Trajectory runs coding
+agents in isolated containers and checks their changes with hidden tests. Compare two
+agents on the same task and seed, then step through the commands behind a lost solve.
+
+[**Compare agents**](https://mekala27-45.github.io/trajectory/reliability/) · [Replay a run](https://mekala27-45.github.io/trajectory/) · [Explore failure modes](https://mekala27-45.github.io/trajectory/failures/) · [Run a release check](web/README.md#release-check)
 
 [![ci](https://github.com/mekala27-45/trajectory/actions/workflows/ci.yml/badge.svg)](https://github.com/mekala27-45/trajectory/actions/workflows/ci.yml)
 [![pages](https://github.com/mekala27-45/trajectory/actions/workflows/pages.yml/badge.svg)](https://github.com/mekala27-45/trajectory/actions/workflows/pages.yml)
@@ -9,9 +12,6 @@ tests, and scores the trajectory, not just the outcome.
 [![licence](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
 
 ![trajectory replay](docs/demo.gif)
-
-**Live leaderboard:** https://mekala27-45.github.io/trajectory/ &nbsp; **Metrics:**
-[docs/metrics.md](docs/metrics.md) &nbsp; **Results:** [RESULTS.md](RESULTS.md)
 
 > **New to coding agents or AI evaluation?** Start with the plain-language guide,
 > [Understanding trajectory](docs/understanding-trajectory.md). It explains the whole project
@@ -39,16 +39,11 @@ them.
    comes from scripted offline policies rather than language models, which is stated in full.
    The real model results are a separate, smaller measurement with their own limitations.
 
-## Why
+## Review a change before shipping it
 
-A model team improving a coding agent gets a pass rate of 41 percent. They ship a change.
-It becomes 43 percent. They have no idea what changed. Did the agent get better at
-recovering from a failed command, or did it get luckier on three tasks? Did the new system
-prompt fix the shell quoting problem, or introduce a new tendency to claim success before
-running the tests?
-
-Aggregate pass rate hides all of that. Trajectory-level metrics do not. This harness exists
-to make agent failures legible.
+1. Open **[Reliability](https://mekala27-45.github.io/trajectory/reliability/)**. Select a baseline and candidate from the same suite and backend. Hosted models and scripted agents have separate panels.
+2. Choose **Lost**. Replay the same task and seed on both sides. A gain elsewhere can lift the overall score while this task still breaks. Check the error status before drawing a conclusion about the model.
+3. Pick a solve target and budgets for lost solves and errors. **Export policy** saves the trial list and those limits for a [local or CI check](web/README.md#release-check). Changing a threshold only changes the decision. The published evidence stays intact.
 
 ## Beyond the leaderboard
 
@@ -247,24 +242,21 @@ typing. `ts-api-contract-01` is the clearest: repairing the symptom builds green
 
 ## Architecture
 
-Evaluation compute and results storage are separate systems.
-
-Running an agent needs Docker, arbitrary CPU, and the ability to execute untrusted
-model-generated shell commands. So the runner executes where Docker is available, a laptop
-or a CI job, produces a results bundle carrying a content hash, and pushes it to a small API
-that stores it in Postgres and serves it to the web app. The public site skips the API: it
-is a static build of the records committed to this repository.
-
-That is not a workaround for a hosting constraint. Evaluation compute wants to be elastic
-and ephemeral; results want to be durable and queryable. Coupling them means either paying
-for idle capacity or losing your results when the box goes away.
+The runner executes each task in a container. It records the tool calls and scores the
+final workspace. The public site builds from committed fixtures. Teams running their own
+evaluations can also store results in Postgres through the API.
 
 ```mermaid
-flowchart LR
-    R["runner<br/>laptop or CI<br/>Docker required"] -->|"results bundle<br/>content hashed"| A["API<br/>FastAPI + Postgres"]
-    R -->|"committed as fixtures"| F["fixtures/recorded-runs"]
-    A --> W["web<br/>leaderboard and replay"]
-    F -->|"static bundle, no API needed"| W
+flowchart TD
+    A["Task and agent"] --> R["Container run and hidden tests"]
+    R -->|Recorded runs| F["Versioned fixtures"]
+    R -->|Hashed bundle| P["Results API and Postgres"]
+    F --> B["Static web bundle"]
+    P --> W["Leaderboard and replay"]
+    B --> W
+    W --> C["Compare task and seed pairs"]
+    C -->|Export policy| G["CLI release check"]
+    B -->|Run summaries| G
 ```
 
 The one property everything rests on: **the hidden tests are not in the filesystem while
@@ -347,16 +339,7 @@ repository.
 
 ## Who built this
 
-[Ajay Mekala](https://linkedin.com/in/ajaymekala). AI/ML Engineer, production ML platforms
-and MLOps. Four years across software engineering and frontier model evaluation, the
-evaluation work on contract: agent trajectory scoring, benchmark task authoring, rubric
-design.
+[Ajay Mekala](https://linkedin.com/in/ajaymekala) · [Portfolio](https://mekala27-45.github.io/) · [GitHub](https://github.com/mekala27-45)
 
-That contract work is under NDA, so none of it is here. This repository was built from
-scratch, in public, so the numbers can be checked rather than taken on trust.
-
-[Portfolio](https://mekala27-45.github.io) &nbsp; [GitHub](https://github.com/mekala27-45)
-&nbsp; mekalaajayk@gmail.com
-
-Open to AI/ML Engineer, Machine Learning Engineer and model evaluation roles. Questions about
-the design are welcome as issues.
+I’m interested in what a passing score can hide. If a replay seems inconsistent with
+its verdict, please open an issue with the run ID and the step you would investigate.

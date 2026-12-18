@@ -20,6 +20,7 @@ test.describe("screenshots", () => {
       const task = tasks()[0]!;
       const routes = [
         { name: "leaderboard", url: "/" },
+        { name: "reliability", url: "/reliability/" },
         { name: "task", url: `/tasks/${task.id}/` },
         { name: "run", url: `/runs/${run.id}/` },
         { name: "failures", url: "/failures/" },

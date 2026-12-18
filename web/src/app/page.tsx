@@ -143,6 +143,12 @@ export default async function LeaderboardPage() {
           reference path to score against. trajectory reads every step: where the agent changed
           course, where it wandered, and whether it called done while the tests were still red.
         </p>
+        <Link
+          href="/reliability/"
+          className="w-fit rounded-md border border-accent-line bg-accent-bg px-4 py-2 text-sm font-medium hover:underline"
+        >
+          Compare agents and replay regressions →
+        </Link>
         {figure && figureTask ? (
           <TrajectoryFigure
             run={figure}

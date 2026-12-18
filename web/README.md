@@ -3,14 +3,50 @@
 The leaderboard, the task pages, the trajectory replay and the failure taxonomy. Next.js 15 App
 Router, TypeScript, Tailwind v4, Recharts, TanStack Table.
 
-Four routes:
+Main routes:
 
 | Route         | What it is                                                                       |
 | ------------- | -------------------------------------------------------------------------------- |
 | `/`           | Leaderboard. One row per model, suite and sandbox backend, plus the task list.   |
+| `/reliability` | Compare paired trials, filter regressions and export a reusable release policy. |
+| `/guide` | Guide to reading evaluations and interpreting their limits. |
 | `/tasks/[id]` | One task: what is broken, and every model's result on it with the spread.        |
 | `/runs/[id]`  | Trajectory replay. Every step, its arguments, its output, and the modes flagged. |
 | `/failures`   | The ten failure modes, their definitions, and their distribution.                |
+
+## Release check
+
+[Open the comparison](https://mekala27-45.github.io/trajectory/reliability/) and choose
+a baseline and candidate from the same suite, sandbox backend and agent type. Only
+panels with at least two agents appear. The UI starts with the first two names in
+alphabetical order. Scripted policies stay separate from hosted models.
+
+The comparison pairs records by task and seed and counts a loss when only the baseline
+solves the trial. Gains cannot offset losses. A missing or duplicated observation
+blocks a pass and is excluded from both displayed rates. A flagged pass still counts
+as solved. Records with status `error` stay in the comparison with their original
+verdict. Only candidate errors consume the error budget. Check run replays for
+interrupted calls before attributing a loss to an agent. The percentages pool all
+matched observations. The leaderboard reports the mean and spread across seeds.
+
+**Export policy** saves the agents, limits and observed list of task and seed pairs.
+Review it against your intended suite, then commit the file in your own project before
+collecting the next results. **Export report** also includes the paired observations,
+replay IDs, counts and reasons for a hold. The public demo never submits either file.
+
+From the repository root with Node 22.6 or later and a generated data bundle:
+
+```sh
+node --experimental-strip-types web/scripts/reliability.mjs web/public/data/runs.json
+node --experimental-strip-types web/scripts/reliability.mjs web/public/data/runs.json policy.json > report.json
+```
+
+The first command lists available panels. Use the second as a CI step. It returns
+0 for pass, 1 for hold and 2 for invalid input, including changes in the trial list.
+The UI and CLI share [one scorer](src/lib/reliability.ts). The example limits are
+editable. They do not establish statistical significance. Keep the harness, task
+definitions, scoring and budgets consistent for comparisons over time. The summaries
+cannot confirm those controls or detect trials absent from the first export.
 
 ## Two data sources, one client
 
