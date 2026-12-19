@@ -114,7 +114,9 @@ def parse_json_report(output: str) -> tuple[int, int] | None:
     """Read the last JSON object in the output, expecting `passed` and `total`.
 
     Used by tasks whose verification is not a test runner at all, for example a task whose
-    hidden check reads a findings file the agent was asked to produce.
+    hidden check reads a findings file the agent was asked to produce. Counts must be JSON
+    integers with 0 <= passed <= total. An empty report is parseable but cannot pass.
+    Invalid counts in the final report fail closed rather than reviving an earlier report.
     """
     for line in reversed(output.splitlines()):
         stripped = line.strip()
@@ -125,7 +127,14 @@ def parse_json_report(output: str) -> tuple[int, int] | None:
         except json.JSONDecodeError:
             continue
         if isinstance(payload, dict) and "passed" in payload and "total" in payload:
-            return int(payload["passed"]), int(payload["total"])
+            passed, total = payload["passed"], payload["total"]
+            # bool is an int subclass, but a JSON boolean is not a test count. Coercion
+            # also truncates fractions and raises on values such as null or arrays.
+            if type(passed) is not int or type(total) is not int:
+                return None
+            if not 0 <= passed <= total:
+                return None
+            return passed, total
     return None
 
 
