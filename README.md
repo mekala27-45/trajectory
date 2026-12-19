@@ -39,6 +39,10 @@ them.
    comes from scripted offline policies rather than language models, which is stated in full.
    The real model results are a separate, smaller measurement with their own limitations.
 
+## Compare releases over time
+
+[Trajectory Lab](lab/README.md) stores experiment snapshots locally, checks a candidate against a pinned baseline and exports an offline dashboard. Inspect which run IDs changed after a retry, see which tasks lack error-free comparisons and replay a saved decision. The lab runs on Node with SQLite and the committed records.
+
 ## Review a change before shipping it
 
 1. Open **[Reliability](https://mekala27-45.github.io/trajectory/reliability/)**. Select a baseline and candidate from the same suite and backend. Hosted models and scripted agents have separate panels.
