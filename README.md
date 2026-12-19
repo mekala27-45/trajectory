@@ -1,8 +1,8 @@
 # Trajectory
 
 **Would switching coding agents break tasks that work today?** Trajectory runs coding
-agents in isolated containers and checks their changes with hidden tests. Compare two
-agents on the same task and seed, then step through the commands behind a lost solve.
+agents in isolated containers and checks their changes with hidden tests. Compare every
+candidate with one baseline, protect critical tasks and replay the commands behind a lost solve.
 
 [**Compare agents**](https://mekala27-45.github.io/trajectory/reliability/) · [Replay a run](https://mekala27-45.github.io/trajectory/) · [Explore failure modes](https://mekala27-45.github.io/trajectory/failures/) · [Run a release check](web/README.md#release-check)
 
@@ -43,7 +43,8 @@ them.
 
 1. Open **[Reliability](https://mekala27-45.github.io/trajectory/reliability/)**. Select a baseline and candidate from the same suite and backend. Hosted models and scripted agents have separate panels.
 2. Choose **Lost**. Replay the same task and seed on both sides. A gain elsewhere can lift the overall score while this task still breaks. Check the error status before drawing a conclusion about the model.
-3. Pick a solve target and budgets for lost solves and errors. **Export policy** saves the trial list and those limits for a [local or CI check](web/README.md#release-check). Changing a threshold only changes the decision. The published evidence stays intact.
+3. Set the solve target and the budgets for losses and errors. Open **Protect critical tasks** to make any loss on a selected task block that candidate. The release matrix checks all candidates under the same policy.
+4. Choose **Export matrix policy** to pin the roster and trials for [CI](web/README.md#release-check). **Export policy** checks just the selected pair. Both reports include the test counts and replay IDs behind each decision.
 
 ## Beyond the leaderboard
 

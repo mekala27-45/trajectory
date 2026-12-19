@@ -29,6 +29,30 @@ verdict. Only candidate errors consume the error budget. Check run replays for
 interrupted calls before attributing a loss to an agent. The percentages pool all
 matched observations. The leaderboard reports the mean and spread across seeds.
 
+A solved run must show a positive total with all hidden tests passed. A summary that
+claims a solve with 0 of 3 passing is invalid. An unsolved 0 of 0 stays in the sample
+because some runs have no verification. A verifier can also reject a run even when all
+counts match. When two known positive totals differ on one trial, the pair is shown as
+unpaired, excluded from both rates and held for review. Equal counts cannot prove that
+test contents are identical.
+
+### Compare a release across agents
+
+Select a baseline and set the limits once. The release matrix scores every other agent
+in the panel against that baseline. Choose a row to open its paired results. Expand
+**Protect critical tasks** to see where candidates lose solves. Check a task to block
+any candidate that loses a previously solved seed on that task, even if the overall loss
+budget allows it. Choose **Protected losses** to replay those trials.
+
+For example, a baseline solves task A and misses task B. A candidate solves B and misses
+A. With a 50% target and one allowed loss the pair passes. Protecting A switches it to
+hold. The hidden test verdicts and the measured solve rate stay the same.
+
+**Export matrix policy** saves the full candidate roster, baseline, tasks, seeds, limits
+and any protected tasks. Use **Export matrix report** for the decisions, per-candidate
+counts and paired evidence. A matrix passes only if every candidate passes. Adding or
+dropping an agent requires a review of the saved roster.
+
 **Export policy** saves the agents, limits and observed list of task and seed pairs.
 Review it against your intended suite, then commit the file in your own project before
 collecting the next results. **Export report** also includes the paired observations,
@@ -39,11 +63,18 @@ From the repository root with Node 22.6 or later and a generated data bundle:
 ```sh
 node --experimental-strip-types web/scripts/reliability.mjs web/public/data/runs.json
 node --experimental-strip-types web/scripts/reliability.mjs web/public/data/runs.json policy.json > report.json
+node --experimental-strip-types web/scripts/reliability.mjs web/public/data/runs.json matrix-policy.json > matrix-report.json
 ```
 
-The first command lists available panels. Use the second as a CI step. It returns
-0 for pass, 1 for hold and 2 for invalid input, including changes in the trial list.
-The UI and CLI share [one scorer](src/lib/reliability.ts). The example limits are
+The first command lists available panels. Use either of the other commands in CI.
+Both return 0 for pass, 1 for hold and 2 for invalid input, including changes in
+the trial list. An invalid input writes a diagnostic to stderr and no JSON. Existing
+pair policies may omit `protectedTasks`. Each summary in `runs.json` must include
+`tests_passed` and `tests_total` as nonnegative integers. Both exports include the
+same comparison fields. Use the original summaries for additional metrics such as cost.
+
+The UI and CLI share [one scorer](src/lib/reliability.ts). It indexes the panel by
+agent, task and seed once, then reuses that index for the entire matrix. The example limits are
 editable. They do not establish statistical significance. Keep the harness, task
 definitions, scoring and budgets consistent for comparisons over time. The summaries
 cannot confirm those controls or detect trials absent from the first export.

@@ -1,6 +1,6 @@
 // Node 22.6+ can load this same TypeScript module with --experimental-strip-types.
 import { readFileSync } from "node:fs";
-import { panelsFor, compare } from "../src/lib/reliability.ts";
+import { panelsFor, compare, compareMatrix } from "../src/lib/reliability.ts";
 
 function check([bundle, file, ...extra]) {
   if (!bundle || extra.length)
@@ -12,7 +12,8 @@ function check([bundle, file, ...extra]) {
     process.stdout.write(JSON.stringify(panelsFor(runs), null, 2) + "\n");
     return;
   }
-  const result = compare(runs, JSON.parse(readFileSync(file, "utf8")));
+  const policy = JSON.parse(readFileSync(file, "utf8"));
+  const result = "candidates" in policy ? compareMatrix(runs, policy) : compare(runs, policy);
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
   process.exitCode = result.passed ? 0 : 1;
 }

@@ -11,11 +11,32 @@ export type Observation = Pick<
   | "task_id"
   | "seed"
   | "solved"
+  | "tests_passed"
+  | "tests_total"
   | "status"
   | "premature_termination"
   | "failure_modes"
   | "steps"
 >;
+
+// Both exports include only the fields used by this comparison.
+export function observation(run: Observation): Observation {
+  return {
+    id: run.id,
+    suite: run.suite,
+    backend: run.backend,
+    model: run.model,
+    task_id: run.task_id,
+    seed: run.seed,
+    solved: run.solved,
+    tests_passed: run.tests_passed,
+    tests_total: run.tests_total,
+    status: run.status,
+    premature_termination: run.premature_termination,
+    failure_modes: run.failure_modes,
+    steps: run.steps,
+  };
+}
 
 export interface Panel {
   suite: string;
@@ -31,6 +52,17 @@ export interface Policy extends Omit<Panel, "models"> {
   minSolvePercent: number;
   maxLosses: number;
   maxErrors: number;
+  protectedTasks?: string[];
+}
+
+export interface MatrixPolicy extends Omit<Policy, "candidate"> {
+  candidates: string[];
+}
+
+export function matrixPolicy(panel: Panel, policy: Policy): MatrixPolicy {
+  const { candidate, ...limits } = policy;
+  if (!panel.models.includes(candidate)) throw new Error("Candidate is outside the panel.");
+  return { ...limits, candidates: panel.models.filter((model) => model !== policy.baseline) };
 }
 
 const key = (task: string, seed: number) => JSON.stringify([task, seed]);
@@ -56,6 +88,18 @@ export function panelsFor(runs: Observation[]): Panel[] {
       !run.failure_modes.every(identifier)
     ) {
       throw new Error("Expected scored run summaries from runs.json.");
+    }
+    // An unverified run is 0/0 and unsolved. Even a full count cannot override
+    // a negative verifier verdict, but a positive verdict needs every test.
+    const { tests_passed: passed, tests_total: total } = run;
+    if (
+      !Number.isSafeInteger(passed) ||
+      !Number.isSafeInteger(total) ||
+      passed < 0 ||
+      total < passed ||
+      (run.solved && (total === 0 || passed !== total))
+    ) {
+      throw new Error("Invalid hidden test counts for run " + run.id + ".");
     }
     if (ids.has(run.id)) throw new Error("Duplicate run ID: " + run.id);
     ids.add(run.id);
@@ -100,18 +144,9 @@ export function defaultPolicy(panel: Panel): Policy {
   };
 }
 
-export function compare(runs: Observation[], policy: Policy) {
-  const {
-    suite,
-    backend,
-    scripted: stub,
-    baseline,
-    candidate,
-    trials,
-    minSolvePercent,
-    maxLosses,
-    maxErrors,
-  } = policy;
+// Validate and index once, even when every candidate is checked against one baseline.
+function prepare(runs: Observation[], policy: Policy | MatrixPolicy) {
+  const { suite, backend, baseline, trials, minSolvePercent, maxLosses, maxErrors } = policy;
   if (
     !Array.isArray(trials) ||
     !trials.length ||
@@ -121,18 +156,12 @@ export function compare(runs: Observation[], policy: Policy) {
     throw new Error("Specify a non-empty trial list and integer limits in range.");
   }
   const panel = panelsFor(runs).find(
-    (p) => p.suite === suite && p.backend === backend && p.scripted === stub,
+    (p) => p.suite === suite && p.backend === backend && p.scripted === policy.scripted,
   );
-  if (
-    !panel ||
-    baseline === candidate ||
-    ![baseline, candidate].every((m) => panel.models.includes(m))
-  ) {
+  if (!panel || !panel.models.includes(baseline)) {
     throw new Error("Choose two different agents from one suite, backend and agent type.");
   }
-
-  // Pin the trial list in the exported policy. If both sides drop the same
-  // difficult trial on a subsequent run, a fresh intersection would hide it.
+  // A fresh intersection would hide a difficult trial dropped by both agents.
   const expected = new Set(trials.map((t) => key(t.task, t.seed)));
   if (
     expected.size !== trials.length ||
@@ -141,27 +170,49 @@ export function compare(runs: Observation[], policy: Policy) {
   ) {
     throw new Error("Trial list changed. Review the suite before replacing the policy.");
   }
-  function index(model: string) {
-    const rows = new Map<string, Observation[]>();
-    for (const row of runs) {
-      if (row.model !== model || row.suite !== suite || row.backend !== backend) continue;
-      const k = key(row.task_id, row.seed);
-      const records = rows.get(k) ?? [];
-      records.push(row);
-      rows.set(k, records);
-    }
-    return rows;
+
+  const tasks = new Set(panel.trials.map((t) => t.task));
+  const { protectedTasks = [] } = policy;
+  if (
+    !Array.isArray(protectedTasks) ||
+    protectedTasks.some((task) => !tasks.has(task)) ||
+    new Set(protectedTasks).size !== protectedTasks.length
+  ) {
+    throw new Error("Choose distinct protected tasks from this panel.");
   }
-  const before = index(baseline);
-  const after = index(candidate);
+
+  const models = new Map<string, Map<string, Observation[]>>();
+  for (const row of runs) {
+    if (row.suite !== suite || row.backend !== backend || scripted(row.model) !== policy.scripted)
+      continue;
+    const rows = models.get(row.model) ?? new Map<string, Observation[]>();
+    const k = key(row.task_id, row.seed);
+    const records = rows.get(k) ?? [];
+    records.push(observation(row));
+    rows.set(k, records);
+    models.set(row.model, rows);
+  }
+  return { panel, models, protectedTasks: new Set(protectedTasks) };
+}
+
+function score(index: ReturnType<typeof prepare>, policy: Policy) {
+  const { panel, models, protectedTasks } = index;
+  const { baseline, candidate, minSolvePercent, maxLosses, maxErrors } = policy;
+  const before = models.get(baseline);
+  const after = models.get(candidate);
+  if (!before || !after || baseline === candidate) {
+    throw new Error("Choose two different agents from one suite, backend and agent type.");
+  }
   const pairs = panel.trials.map(({ task, seed }) => {
     const k = key(task, seed);
     const left = before.get(k) ?? [],
       right = after.get(k) ?? [];
     const a = left.length === 1 ? left[0] : undefined;
     const b = right.length === 1 ? right[0] : undefined;
+    const differentTotals =
+      !!a && !!b && a.tests_total > 0 && b.tests_total > 0 && a.tests_total !== b.tests_total;
     const outcome =
-      !a || !b
+      !a || !b || differentTotals
         ? "unpaired"
         : a.solved
           ? b.solved
@@ -174,6 +225,7 @@ export function compare(runs: Observation[], policy: Policy) {
       task,
       seed,
       outcome,
+      differentTotals,
       baseline: a,
       candidate: b,
       baselineCount: left.length,
@@ -192,11 +244,16 @@ export function compare(runs: Observation[], policy: Policy) {
     second = stats("candidate");
   const losses = pairs.filter((row) => row.outcome === "loss").length;
   const gains = pairs.filter((row) => row.outcome === "gain").length;
+  const protectedLosses = pairs.filter(
+    (row) => row.outcome === "loss" && protectedTasks.has(row.task),
+  ).length;
   const count = paired.length;
   const issues: string[] = [];
-  if (count !== pairs.length) issues.push("Missing or repeated trials");
+  if (pairs.some((p) => !p.baseline || !p.candidate)) issues.push("Missing or repeated trials");
+  if (pairs.some((p) => p.differentTotals)) issues.push("Hidden test totals differ");
   if (count > 0 && second.solved * 100 < minSolvePercent * count)
     issues.push("Solve rate below target");
+  if (protectedLosses > 0) issues.push("Lost a protected task");
   if (losses > maxLosses) issues.push("Too many lost solves");
   if (second.errors > maxErrors) issues.push("Too many candidate errors");
   return {
@@ -207,7 +264,34 @@ export function compare(runs: Observation[], policy: Policy) {
     first,
     second,
     losses,
+    protectedLosses,
     gains,
     pairs,
   };
 }
+
+export function compare(runs: Observation[], policy: Policy) {
+  if ("candidates" in policy) throw new Error("Use a single candidate or a matrix, never both.");
+  return score(prepare(runs, policy), policy);
+}
+
+export function compareMatrix(runs: Observation[], policy: MatrixPolicy) {
+  if ("candidate" in policy) throw new Error("Use a single candidate or a matrix, never both.");
+  const index = prepare(runs, policy);
+  const { candidates, ...common } = policy;
+  const roster = new Set(index.panel.models.filter((name) => name !== policy.baseline));
+  if (
+    !Array.isArray(candidates) ||
+    !candidates.length ||
+    candidates.length !== roster.size ||
+    new Set(candidates).size !== candidates.length ||
+    !candidates.every((name) => roster.has(name))
+  ) {
+    throw new Error("Candidate roster changed. Review the agents before replacing the policy.");
+  }
+  const reports = candidates.map((candidate) => score(index, { ...common, candidate }));
+  const passed = reports.every((report) => report.passed);
+  return { policy, passed, reports };
+}
+
+export type Matrix = ReturnType<typeof compareMatrix>;

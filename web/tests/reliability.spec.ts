@@ -1,9 +1,16 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test, expect } from "@playwright/test";
 
-import { panelsFor, defaultPolicy, compare, type Observation } from "../src/lib/reliability";
+import {
+  compare,
+  compareMatrix,
+  defaultPolicy,
+  matrixPolicy,
+  panelsFor,
+  type Observation,
+} from "../src/lib/reliability";
 
 function example(model: string, seed: number, solved: boolean): Observation {
   return {
@@ -11,6 +18,8 @@ function example(model: string, seed: number, solved: boolean): Observation {
     model,
     seed,
     solved,
+    tests_passed: solved ? 3 : 1,
+    tests_total: 3,
     task_id: "task",
     suite: "suite",
     backend: "docker",
@@ -75,6 +84,152 @@ test("agent type and backend are separate, errors stay in the denominator", () =
   expect(() => compare(rows, { ...policy, candidate: "stub:A" })).toThrow(/different/);
 });
 
+test("a solved verdict needs a complete positive test count", () => {
+  const a = example("A", 0, true);
+  const b = example("B", 0, true);
+  const policy = defaultPolicy(panelsFor([a, b])[0]!);
+  const invalid = [
+    { tests_passed: 0 },
+    { tests_total: 4 },
+    { tests_passed: 0, tests_total: 0 },
+    { solved: false, tests_passed: 4 },
+    { solved: false, tests_passed: -1 },
+    { solved: false, tests_passed: 1.5 },
+    { solved: false, tests_total: 3.5 },
+    { solved: false, tests_total: Number.MAX_SAFE_INTEGER + 1 },
+  ];
+  for (const change of invalid) {
+    expect(() => compare([a, { ...b, ...change }], policy)).toThrow(/test counts.*B-0/i);
+    expect(() => panelsFor([{ ...a, ...change }, b])).toThrow(/test counts.*A-0/i);
+  }
+});
+
+test("test counts cannot promote an unsolved verdict or erase an unverified run", () => {
+  const a = example("A", 0, true);
+  const b = { ...example("B", 0, true), solved: false };
+  const policy = defaultPolicy(panelsFor([a, b])[0]!);
+  const veto = compare([a, b], policy);
+  expect(veto.losses).toBe(1);
+  expect(veto.second.solved).toBe(0);
+  const missing: Observation = { ...b, tests_passed: 0, tests_total: 0, status: "error" };
+  const report = compare([a, missing], policy);
+  expect(report.count).toBe(1);
+  expect(report.losses).toBe(1);
+  expect(report.second.errors).toBe(1);
+  expect(report.passed).toBe(false);
+});
+
+test("different positive test totals put a trial on hold even when both agents solved it", () => {
+  const a = example("A", 0, true);
+  const b = { ...example("B", 0, true), tests_passed: 1, tests_total: 1 };
+  const rows = [a, b, example("A", 1, true), example("B", 1, true)];
+  const result = compare(rows, defaultPolicy(panelsFor(rows)[0]!));
+  expect(result.passed).toBe(false);
+  expect(result.issues).toEqual(["Hidden test totals differ"]);
+  expect(result.count).toBe(1);
+  expect(result.pairs[0]).toMatchObject({ outcome: "unpaired", differentTotals: true });
+  expect(result.first.solved).toBe(1);
+  expect(result.second.solved).toBe(1);
+});
+
+test("the CLI rejects missing or contradictory counts before emitting a report", () => {
+  const info = test.info();
+  const rows = [example("A", 0, true), example("B", 0, true)];
+  const policy = info.outputPath("policy.json");
+  const bundle = info.outputPath("runs.json");
+  writeFileSync(policy, JSON.stringify(defaultPolicy(panelsFor(rows)[0]!)));
+  for (const tests_passed of [0, undefined, null, "3"]) {
+    writeFileSync(bundle, JSON.stringify([rows[0], { ...rows[1], tests_passed }]));
+    const result = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", "scripts/reliability.mjs", bundle, policy],
+      { encoding: "utf8" },
+    );
+    expect(result.status).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toMatch(/test counts.*B-0/i);
+  }
+});
+
+function candidates() {
+  const rows = [
+    example("A", 0, true),
+    example("B", 0, true),
+    example("C", 0, false),
+    { ...example("A", 1, false), task_id: "other" },
+    { ...example("B", 1, false), task_id: "other" },
+    { ...example("C", 1, true), task_id: "other" },
+  ];
+  const panel = panelsFor(rows)[0]!;
+  const policy = matrixPolicy(panel, {
+    ...defaultPolicy(panel),
+    minSolvePercent: 50,
+    maxLosses: 1,
+  });
+  return { rows, policy };
+}
+
+test("a protected loss holds only the affected candidate and the whole matrix", () => {
+  const { rows, policy } = candidates();
+  expect(compareMatrix(rows, policy).passed).toBe(true);
+  const strict = { ...policy, protectedTasks: ["task"] };
+  const result = compareMatrix(rows, strict);
+  expect(result.passed).toBe(false);
+  expect(result.reports.map((report) => report.passed)).toEqual([true, false]);
+  expect(result.reports[1]).toMatchObject({
+    gains: 1,
+    losses: 1,
+    protectedLosses: 1,
+    issues: ["Lost a protected task"],
+  });
+  for (const report of result.reports) expect(report).toEqual(compare(rows, report.policy));
+  expect(compareMatrix([...rows].reverse(), strict)).toEqual(result);
+  expect(compareMatrix(rows, { ...policy, protectedTasks: ["other"] }).passed).toBe(true);
+});
+
+test("matrix policies pin the roster and reject invalid task protection", () => {
+  const { rows, policy } = candidates();
+  for (const names of [[], ["B"], ["B", "B"], ["A", "B"], ["C", "new"]]) {
+    expect(() => compareMatrix(rows, { ...policy, candidates: names })).toThrow(/roster/);
+  }
+  for (const protectedTasks of [["missing"], ["task", "task"]]) {
+    expect(() => compareMatrix(rows, { ...policy, protectedTasks })).toThrow(/protected tasks/);
+  }
+  const missing = rows.filter((run) => run.model !== "C");
+  expect(() => compareMatrix(missing, policy)).toThrow(/roster/);
+  expect(() => compareMatrix([...rows, example("D", 1, true)], policy)).toThrow(/Trial list/);
+  expect(() => compareMatrix([...rows, example("D", 0, true)], policy)).toThrow(/roster/);
+  const subset = compareMatrix(rows.slice(0, -1), policy);
+  expect(subset.reports[1]?.issues).toContain("Missing or repeated trials");
+  expect(subset.reports[0]?.passed).toBe(true);
+  expect(subset.passed).toBe(false);
+});
+
+test("the matrix CLI distinguishes pass, hold and invalid policies", () => {
+  const { rows, policy } = candidates();
+  const bundle = test.info().outputPath("runs.json");
+  const file = test.info().outputPath("matrix-policy.json");
+  writeFileSync(bundle, JSON.stringify(rows));
+  const cases: [Partial<typeof policy> & { candidate?: string }, number][] = [
+    [{}, 0],
+    [{ protectedTasks: ["task"] }, 1],
+    [{ candidates: ["B"] }, 2],
+    [{ candidate: "B" }, 2],
+  ];
+  for (const [change, status] of cases) {
+    const input = { ...policy, ...change };
+    writeFileSync(file, JSON.stringify(input));
+    const result = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", "scripts/reliability.mjs", bundle, file],
+      { encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(status);
+    if (status === 2) expect(result.stdout).toBe("");
+    else expect(JSON.parse(result.stdout)).toEqual(compareMatrix(rows, input));
+  }
+});
+
 test("a policy downloaded from the real comparison runs in CI", async ({ page }, info) => {
   const bundle = path.resolve("public/data/runs.json");
   const rows: Observation[] = JSON.parse(readFileSync(bundle, "utf8"));
@@ -103,4 +258,63 @@ test("a policy downloaded from the real comparison runs in CI", async ({ page },
   const result = spawnSync(process.execPath, [...cli, file], { encoding: "utf8" });
   expect(result.status, result.stderr).toBe(expected.passed ? 0 : 1);
   expect(JSON.parse(result.stdout)).toEqual(expected);
+
+  const reportDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export report" }).click();
+  const reportPath = info.outputPath("comparison.json");
+  await (await reportDownload).saveAs(reportPath);
+  const report = JSON.parse(readFileSync(reportPath, "utf8"));
+  expect(report).toEqual(JSON.parse(result.stdout));
+  await page.getByRole("button", { name: /^All / }).click();
+  const rowsWithRuns = expected.pairs.flatMap((pair) =>
+    [pair.baseline, pair.candidate].filter((run) => run !== undefined),
+  );
+  const evidence = page.getByRole("article").getByText(/hidden tests passed|No test count/);
+  await expect(evidence).toHaveCount(rowsWithRuns.length);
+});
+
+test("matrix selection, protected tasks and downloads agree with the CLI", async ({ page }, info) => {
+  const bundle = path.resolve("public/data/runs.json");
+  const rows: Observation[] = JSON.parse(readFileSync(bundle, "utf8"));
+  const panel = panelsFor(rows).find((p) => p.models.length > 1);
+  test.skip(!panel, "Need a comparable panel.");
+  const draft = matrixPolicy(panel!, defaultPolicy(panel!));
+  const name = draft.candidates.at(-1)!;
+  const task = draft.trials[0]!.task;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/reliability/");
+  await page.waitForLoadState("networkidle");
+  const matrix = page.getByRole("region", { name: "Release matrix" });
+  await expect(matrix.getByRole("button", { name: /^Inspect / })).toHaveCount(
+    draft.candidates.length,
+  );
+  await matrix.getByRole("button", { name: "Inspect " + name, exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "Candidate" })).toHaveValue(name);
+  await matrix.getByText(/Protect critical tasks/).click();
+  const protect = matrix.getByRole("checkbox", { name: "Protect " + task, exact: true });
+  await protect.check();
+  await expect(protect).toBeChecked();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+  ).toBeLessThanOrEqual(1);
+  const download = async (label: string, filename: string) => {
+    const pending = page.waitForEvent("download");
+    await matrix.getByRole("button", { name: label }).click();
+    const file = info.outputPath(filename);
+    await (await pending).saveAs(file);
+    return file;
+  };
+  const file = await download("Export matrix policy", "matrix-policy.json");
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ ...draft, protectedTasks: [task] });
+  const output = await download("Export matrix report", "matrix-report.json");
+  const report = JSON.parse(readFileSync(output, "utf8"));
+  const result = spawnSync(
+    process.execPath,
+    ["--experimental-strip-types", "scripts/reliability.mjs", bundle, file],
+    { encoding: "utf8" },
+  );
+  expect(result.status, result.stderr).toBe(report.passed ? 0 : 1);
+  expect(JSON.parse(result.stdout)).toEqual(report);
+  await protect.uncheck();
+  await expect(protect).not.toBeChecked();
 });

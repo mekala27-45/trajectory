@@ -1,5 +1,5 @@
 import { getFailures, listRuns } from "@/lib/api";
-import { panelsFor, type Observation } from "@/lib/reliability";
+import { observation, panelsFor } from "@/lib/reliability";
 import { Reliability } from "./reliability";
 
 export const metadata = {
@@ -10,34 +10,8 @@ export const metadata = {
 
 export default async function ReliabilityPage() {
   const [runs, failures] = await Promise.all([listRuns(), getFailures()]);
-  const rows: Observation[] = runs.map(
-    ({
-      id,
-      model,
-      suite,
-      backend,
-      task_id,
-      seed,
-      steps,
-      status,
-      solved,
-      premature_termination,
-      failure_modes,
-    }) => ({
-      id,
-      model,
-      suite,
-      backend,
-      task_id,
-      seed,
-      steps,
-      status,
-      solved,
-      premature_termination,
-      failure_modes,
-    }),
-  );
-  const panels = panelsFor(rows).filter((p) => p.models.length >= 2);
+  const panels = panelsFor(runs).filter((p) => p.models.length >= 2);
+  const rows = runs.map(observation);
   return (
     <>
       <div className="mb-6 max-w-3xl">

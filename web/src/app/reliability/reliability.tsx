@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useState } from "react";
 import { percent } from "@/lib/format";
 import {
-  compare,
+  compareMatrix,
+  matrixPolicy,
+  type Matrix,
   defaultPolicy,
   type Panel,
   type Policy,
@@ -47,7 +49,9 @@ export function Reliability({
   const [policy, setPolicy] = useState(() => defaultPolicy(panels[0]!));
   const [filter, setFilter] = useState("All");
   const panel = panels[index]!;
-  const report = compare(runs, policy);
+  const matrix = compareMatrix(runs, matrixPolicy(panel, policy));
+  const report = matrix.reports.find((item) => item.policy.candidate === policy.candidate)!;
+  const protectedTasks = new Set(policy.protectedTasks);
   const { count, first, second, losses, gains, pairs, passed, issues } = report;
   const limits = [
     ["minSolvePercent", "Minimum solved", 100],
@@ -62,6 +66,7 @@ export function Reliability({
   const views: Record<string, typeof pairs> = {
     All: ordered,
     Lost: ordered.filter((p) => p.outcome === "loss"),
+    "Protected losses": ordered.filter((p) => p.outcome === "loss" && protectedTasks.has(p.task)),
     Gained: ordered.filter((p) => p.outcome === "gain"),
     "Flagged passes": ordered.filter(
       (p) => p.candidate?.solved && p.candidate.failure_modes.length > 0,
@@ -73,7 +78,7 @@ export function Reliability({
   };
   const visible = views[filter]!;
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       <section
         aria-label="Choose agents"
         className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_1fr_auto_1fr] md:items-end"
@@ -252,6 +257,13 @@ export function Reliability({
           </div>
         </section>
       </div>
+      <ReleaseMatrix
+        matrix={matrix}
+        current={policy.candidate}
+        select={(candidate) => update({ candidate })}
+        protect={(tasks) => update({ protectedTasks: tasks })}
+      />
+
       <details className="rounded-lg border p-4 text-sm">
         <summary className="cursor-pointer font-medium">
           How to interpret this check and run it in CI
@@ -259,8 +271,9 @@ export function Reliability({
         <div className="mt-3 max-w-3xl space-y-3 text-muted">
           <p>
             Each trial is a task and seed. The policy pins every observed trial in this panel. Both
-            agents need exactly one run per trial. Missing or duplicate observations block the check
-            and stay out of both solve rates.
+            agents need exactly one run per trial. Missing or duplicate runs and different positive
+            hidden test totals block the check and stay out of both solve rates. A run with no
+            verification stays unsolved. Matching counts alone cannot prove the tests are identical.
           </p>
           <p>
             These are pooled counts. The leaderboard averages rates across seeds. A loss means the
@@ -285,6 +298,12 @@ export function Reliability({
             node --experimental-strip-types web/scripts/reliability.mjs web/public/data/runs.json
             policy.json
           </code>
+          <p>
+            To check every candidate, use matrix-policy.json in the same command. A missing or new
+            agent invalidates the matrix policy. Only a passing result for every candidate passes
+            the matrix. A protected task blocks a release if the candidate loses even one seed that
+            the baseline solved.
+          </p>
         </div>
       </details>
 
@@ -329,6 +348,12 @@ export function Reliability({
                   <span className={"size-2 rounded-sm " + outcomes[p.outcome]!.bg} />
                   {outcomes[p.outcome]!.name} · Seed {p.seed}
                 </div>
+                {protectedTasks.has(p.task) && (
+                  <span className="text-xs font-medium text-accent">Protected task</span>
+                )}
+                {p.differentTotals && (
+                  <p className="mt-1 text-xs text-warn">Hidden test totals differ</p>
+                )}
               </div>
               <Replay
                 label="Baseline"
@@ -379,7 +404,136 @@ function Replay({
       <p className="mt-1 text-xs text-muted">
         {run.steps} steps · {run.status.replaceAll("_", " ")}
       </p>
+      <p className="mt-1 font-mono text-xs text-muted">
+        {run.tests_total > 0
+          ? run.tests_passed + "/" + run.tests_total + " hidden tests passed"
+          : "No test count"}
+      </p>
       {flags.length > 0 && <p className="mt-1 text-xs text-muted">{flags.join(" · ")}</p>}
     </div>
+  );
+}
+
+function ReleaseMatrix({
+  matrix,
+  current,
+  select,
+  protect,
+}: {
+  matrix: Matrix;
+  current: string;
+  select: (name: string) => void;
+  protect: (tasks: string[]) => void;
+}) {
+  const { reports, policy } = matrix;
+  const protectedTasks = new Set(policy.protectedTasks);
+  const passing = reports.filter((report) => report.passed).length;
+  const tasks = new Map<string, number>();
+  for (const trial of policy.trials) tasks.set(trial.task, 0);
+  for (const report of reports) {
+    for (const row of report.pairs) {
+      if (row.outcome === "loss") tasks.set(row.task, tasks.get(row.task)! + 1);
+    }
+  }
+  const ranked = [...tasks.entries()].sort((a, b) => b[1] - a[1]);
+  return (
+    <section aria-labelledby="matrix-title" className="min-w-0 rounded-xl border bg-raised p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="matrix-title" className="text-2xl">
+          Release matrix
+        </h2>
+        <p className="font-mono text-sm" aria-live="polite">
+          {passing} of {reports.length} candidates pass
+        </p>
+      </div>
+      <p className="mt-2 max-w-3xl break-words text-sm text-muted">
+        All candidates use the same limits and the same baseline,{" "}
+        <span className="break-all font-mono text-fg">{policy.baseline}</span>. Select a row to
+        inspect its replays below. Solved counts include paired trials only.
+      </p>
+      <div className="mt-4 divide-y border-y">
+        {reports.map((report) => {
+          const name = report.policy.candidate;
+          const active = name === current;
+          return (
+            <button
+              key={name}
+              type="button"
+              aria-pressed={active}
+              aria-label={"Inspect " + name}
+              className={
+                "grid w-full cursor-pointer gap-2 p-3 text-left text-sm hover:bg-hover lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_5rem] lg:items-center " +
+                (active ? "bg-accent-bg" : "")
+              }
+              onClick={() => select(name)}
+            >
+              <span className="break-all font-mono text-xs font-semibold">{name}</span>
+              <span className="tnum flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+                <span>
+                  {report.second.solved}/{report.count} solved
+                </span>
+                <span>{report.losses} lost</span>
+                <span>{report.gains} gained</span>
+                <span>{report.second.errors} errors</span>
+              </span>
+              <span className={report.passed ? "font-semibold text-ok" : "font-semibold text-warn"}>
+                {report.passed ? "Pass" : "Hold"}
+              </span>
+              {report.issues.length > 0 && (
+                <span className="text-xs text-muted lg:col-span-3">{report.issues.join(" · ")}</span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <details className="my-4">
+        <summary className="cursor-pointer text-sm font-medium">
+          Protect critical tasks ({protectedTasks.size})
+        </summary>
+        <p className="mt-3 max-w-3xl text-sm text-muted">
+          A loss on a checked task blocks that candidate even when it stays within the loss
+          allowance. Counts below add up lost trials across candidates and seeds.
+        </p>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          {ranked.map(([task, losses]) => (
+            <label
+              key={task}
+              className="flex min-w-0 cursor-pointer items-center gap-3 rounded-md border p-3 text-xs hover:bg-hover"
+            >
+              <input
+                className="size-4 shrink-0 accent-[var(--accent)]"
+                type="checkbox"
+                aria-label={"Protect " + task}
+                checked={protectedTasks.has(task)}
+                onChange={(e) => {
+                  const next = new Set(protectedTasks);
+                  if (e.currentTarget.checked) next.add(task);
+                  else next.delete(task);
+                  protect([...next].sort());
+                }}
+              />
+              <span className="break-all font-mono">{task}</span>
+              <span className="ml-auto shrink-0 text-muted">{losses} lost</span>
+            </label>
+          ))}
+        </div>
+      </details>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className={buttonStyle}
+          onClick={() => save("matrix-policy", policy)}
+        >
+          Export matrix policy
+        </button>
+        <button
+          type="button"
+          className={buttonStyle}
+          onClick={() => save("matrix-report", matrix)}
+        >
+          Export matrix report
+        </button>
+      </div>
+    </section>
   );
 }
