@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { SeedReview } from "./seed-review";
 import { useState } from "react";
 import { percent } from "@/lib/format";
 import {
@@ -264,6 +265,7 @@ export function Reliability({
         protect={(tasks) => update({ protectedTasks: tasks })}
       />
 
+      <SeedReview key={JSON.stringify([index, policy.baseline, policy.candidate])} report={report} />
       <details className="rounded-lg border p-4 text-sm">
         <summary className="cursor-pointer font-medium">
           How to interpret this check and run it in CI
