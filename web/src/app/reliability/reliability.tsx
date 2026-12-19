@@ -13,6 +13,7 @@ import {
   type Observation,
 } from "@/lib/reliability";
 import type { FailureModeSpec } from "@/lib/types";
+import { TrialInspector } from "./trial-inspector";
 
 const selectStyle =
   "mt-1 block w-full min-w-0 truncate rounded-md border border-line-strong bg-sunken p-2.5 text-sm text-fg";
@@ -163,15 +164,10 @@ export function Reliability({
               </div>
             ))}
           </div>
-          <div className="mb-2 flex h-6 gap-0.5" aria-hidden="true">
-            {ordered.map((p) => (
-              <span
-                key={JSON.stringify([p.task, p.seed])}
-                title={p.task + " · seed " + p.seed + " · " + outcomes[p.outcome]!.name}
-                className={"flex-1 rounded-sm " + outcomes[p.outcome]!.bg}
-              />
-            ))}
-          </div>
+          <TrialInspector
+            key={JSON.stringify([index, policy.baseline, policy.candidate])}
+            report={report}
+          />
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
             {Object.entries(outcomes).map(([kind, { name, bg }]) => (
               <span className="flex items-center gap-1.5" key={kind}>

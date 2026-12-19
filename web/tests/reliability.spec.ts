@@ -389,3 +389,32 @@ test("matrix selection, protected tasks and downloads agree with the CLI", async
   await protect.uncheck();
   await expect(protect).not.toBeChecked();
 });
+
+test("trial inspector follows keyboard selection without changing the release policy", async ({
+  page,
+}) => {
+  const rows: Observation[] = JSON.parse(readFileSync("public/data/runs.json", "utf8"));
+  const panel = panelsFor(rows).find((p) => p.models.length > 1)!;
+  const report = compare(rows, defaultPolicy(panel));
+  test.skip(report.pairs.length < 2, "Need two trials.");
+  await page.goto("/reliability/");
+  await page.waitForLoadState("networkidle");
+  const inspector = page.getByRole("region", { name: "Trial inspector" });
+  const trials = inspector.getByRole("radio");
+  await expect(trials).toHaveCount(report.pairs.length);
+  const first = report.pairs[0]!;
+  await trials.first().check();
+  await expect(inspector.getByRole("heading")).toHaveText(first.task + " · Seed " + first.seed);
+  await trials.first().press("ArrowRight");
+  await expect(trials.nth(1)).toBeChecked();
+  const second = report.pairs[1]!;
+  await expect(inspector.getByRole("heading")).toHaveText(second.task + " · Seed " + second.seed);
+  if (second.verifier === "unknown")
+    await expect(inspector.getByText(/Neither run recorded a verifier/)).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Baseline" })).toHaveValue(report.policy.baseline);
+  await page.setViewportSize({ width: 375, height: 800 });
+  await trials.last().check();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(376);
+  await page.getByRole("button", { name: "Swap", exact: true }).click();
+  await expect(inspector.getByText(report.policy.candidate, { exact: true })).toBeVisible();
+});

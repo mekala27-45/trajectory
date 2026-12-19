@@ -35,6 +35,12 @@ because some runs have no verification. A verifier can also reject a run even wh
 counts match. When two known positive totals differ on one trial, the pair is shown as
 unpaired, excluded from both rates and held for review.
 
+Select a column in the trial inspector or use the arrow keys. The top mark is the
+baseline and the bottom mark is the candidate. The inspector opens on an excluded
+trial first, then a lost solve if all trials pair. Check the verdicts and expand
+the fingerprints to see exactly what the comparison used. Selection leaves the
+release policy and exported report unchanged.
+
 Two agents can both pass 3 of 3 after an assertion changes. New runs carry
 `verifier_sha256` so the dashboard and CLI also hold a pair if the digests differ
 or only one is present. Both rates exclude that trial. If neither run has a digest,
