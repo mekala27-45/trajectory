@@ -13,9 +13,11 @@ through `parse_ok`, rather than inventing a count.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
+from pathlib import Path
 
 import structlog
 
@@ -181,6 +183,35 @@ def _judge_canary(
     return record(clean and real_total > 0 and tests_passed == real_total, tests_passed, real_total)
 
 
+def verifier_digest(task: Task, root: Path) -> str:
+    """Identify the fixed grader inputs without the per-run random canary."""
+    if root.is_symlink() or not root.is_dir():
+        raise VerificationError("Expected a regular hidden test directory")
+    files = []
+    for path in root.rglob("*"):
+        if path.is_symlink():
+            raise VerificationError("Hidden test links cannot be fingerprinted reliably")
+        if path.is_file():
+            with path.open("rb") as stream:
+                files.append(
+                    (
+                        path.relative_to(root).as_posix(),
+                        hashlib.file_digest(stream, "sha256").hexdigest(),
+                    )
+                )
+    manifest = {
+        "version": 1,
+        "files": sorted(files),
+        "command": task.verify_cmd,
+        "parser": task.verify_parser.value,
+        "timeout": task.verify_timeout_seconds,
+        "expected_tests": task.expected_tests,
+        "environment": VERIFY_HARDENING_ENV,
+    }
+    payload = json.dumps(manifest, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
 def verify(task: Task, sandbox: Sandbox) -> Verification:
     """Isolate the workspace, install the hidden tests, run them, and read the result.
 
@@ -202,7 +233,9 @@ def verify(task: Task, sandbox: Sandbox) -> Verification:
     started = time.monotonic()
     try:
         sandbox.isolate_for_verify()
-        canary = plant(task.verify_parser, sandbox.task_dir / "verify")
+        verify_dir = sandbox.task_dir / "verify"
+        identity = verifier_digest(task, verify_dir)
+        canary = plant(task.verify_parser, verify_dir)
         sandbox.install_verify(extra=canary.files() if canary else None)
     except Exception as exc:
         raise VerificationError(f"installing the hidden tests for {task.id} failed: {exc}") from exc
@@ -255,6 +288,7 @@ def verify(task: Task, sandbox: Sandbox) -> Verification:
     # a verifier that times out after seven of ten scores 7 of 7, and a solution that ends
     # the test process with exit code 0 before the first test runs scores as solved.
     # Rescoring applies the same rule, so a record made before it reads the same way.
+    reported.verifier_sha256 = identity
     verification = reported.counting_declared(task.expected_tests)
     if verification != reported:
         log.warning(

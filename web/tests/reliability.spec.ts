@@ -132,6 +132,77 @@ test("different positive test totals put a trial on hold even when both agents s
   expect(result.second.solved).toBe(1);
 });
 
+test("same test count cannot hide a different verifier", () => {
+  const { rows, policy } = candidates();
+  const runs = rows.map((row) => ({
+    ...row,
+    verifier_sha256: (row.model === "C" && row.seed === 0 ? "b" : "a").repeat(64),
+  }));
+  const result = compareMatrix(runs, policy);
+  expect(result.passed).toBe(false);
+  expect(result.reports[0]!.passed).toBe(true);
+  const held = result.reports[1]!;
+  expect(held.issues).toContain("Verifier identities differ");
+  expect(held.count).toBe(1);
+  expect(held.losses).toBe(0);
+  expect(held.pairs.find((pair) => pair.seed === 0)).toMatchObject({
+    outcome: "unpaired",
+    verifier: "different",
+    candidate: { verifier_sha256: "b".repeat(64) },
+  });
+});
+
+test("legacy pairs remain visible but mixing known and unknown identities blocks release", () => {
+  const a = example("A", 0, true);
+  const b = example("B", 0, true);
+  const policy = defaultPolicy(panelsFor([a, b])[0]!);
+  const legacy = compare([a, { ...b, verifier_sha256: null }], policy);
+  expect(legacy.passed).toBe(true);
+  expect(legacy.pairs[0]!.verifier).toBe("unknown");
+  const known = { ...a, verifier_sha256: "1".repeat(64) };
+  const mixed = compare([known, b], policy);
+  expect(mixed.passed).toBe(false);
+  expect(mixed.count).toBe(0);
+  expect(mixed.issues).toEqual(["Verifier identity missing on one side"]);
+  expect(compare([known, { ...b, verifier_sha256: known.verifier_sha256 }], policy).passed).toBe(
+    true,
+  );
+  for (const invalid of ["", "abc", "x".repeat(64), "a".repeat(64) + "\n", 1, ["a".repeat(64)]]) {
+    expect(() => compare([a, { ...b, verifier_sha256: invalid as string }], policy)).toThrow(
+      /verifier.*B-0/i,
+    );
+  }
+});
+
+test("the CLI preserves nested verifier identities and rejects conflicts", () => {
+  const info = test.info();
+  const a = { ...example("A", 0, true), verifier_sha256: "a".repeat(64) };
+  const b = { ...example("B", 0, true), verification: { verifier_sha256: "b".repeat(64) } };
+  const policy = info.outputPath("policy.json");
+  const bundle = info.outputPath("runs.json");
+  writeFileSync(policy, JSON.stringify(defaultPolicy(panelsFor([a, b])[0]!)));
+  const check = () =>
+    spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", "scripts/reliability.mjs", bundle, policy],
+      {
+        encoding: "utf8",
+      },
+    );
+  writeFileSync(bundle, JSON.stringify([a, b]));
+  const held = check();
+  expect(held.status).toBe(1);
+  expect(JSON.parse(held.stdout).pairs[0]).toMatchObject({
+    verifier: "different",
+    candidate: { verifier_sha256: b.verification.verifier_sha256 },
+  });
+  writeFileSync(bundle, JSON.stringify([a, { ...b, verifier_sha256: a.verifier_sha256 }]));
+  const invalid = check();
+  expect(invalid.status).toBe(2);
+  expect(invalid.stdout).toBe("");
+  expect(invalid.stderr).toMatch(/Conflicting verifier identities.*B-0/);
+});
+
 test("the CLI rejects missing or contradictory counts before emitting a report", () => {
   const info = test.info();
   const rows = [example("A", 0, true), example("B", 0, true)];

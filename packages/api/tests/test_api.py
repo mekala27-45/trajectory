@@ -346,6 +346,16 @@ class TestReadRoutes:
         assert body["runner_fingerprint"]["sandbox_backend"] == "docker"
         assert body["score"]["step_efficiency"] is not None
 
+    def test_verifier_identity_reaches_both_run_views(self, client: TestClient, auth):
+        run = build_run(steps=3)
+        assert run.verification is not None
+        run.verification.verifier_sha256 = "d" * 64
+        ingest(client, auth, [run])
+        full = client.get(f"/v1/runs/{run.id}").json()
+        assert full["verification"]["verifier_sha256"] == "d" * 64
+        rows = client.get("/v1/runs").json()
+        assert next(row for row in rows if row["id"] == run.id)["verifier_sha256"] == "d" * 64
+
     def test_the_planted_test_and_the_tamper_flag_survive_the_database(
         self, client: TestClient, auth
     ):

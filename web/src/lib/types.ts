@@ -120,6 +120,7 @@ export interface Step {
 export interface Verification {
   passed: boolean;
   tests_passed: number;
+  verifier_sha256?: string | null;
   tests_total: number;
   stderr_tail: string;
   duration_ms: number;
@@ -310,6 +311,7 @@ export interface RunSummary {
   status: RunStatus;
   solved: boolean;
   tests_passed: number;
+  verifier_sha256?: string | null;
   tests_total: number;
   partial_credit: number;
   step_efficiency: number | null;
