@@ -9,26 +9,21 @@ const money = new Intl.NumberFormat("en-US", {
 });
 export const price = (n: number | null) => (n === null ? "Unknown" : money.format(n));
 
-function completeCost(nodes: Branch[]) {
-  let total = 0;
-  for (const { report } of nodes) {
-    if (
-      report.reported_cost_usd === null ||
-      report.missing_cost_steps.length > 0 ||
-      report.handoffs.some((h) => h.status !== "embedded")
-    )
-      return null;
-    total += report.reported_cost_usd;
-  }
-  return total;
+export function costSummary(nodes: Branch[]) {
+  const partial = nodes.some(
+    (n) => n.report.reported_cost_usd === null || n.report.missing_cost_steps.length > 0,
+  );
+  const unresolved = nodes.some((n) => n.report.handoffs.some((h) => h.status !== "embedded"));
+  const total = nodes.reduce((sum, n) => sum + (n.report.reported_cost_usd ?? 0), 0);
+  return { total, partial, unresolved };
 }
 
 export function costChange(before: Branch[], after: Branch[]) {
-  const a = completeCost(before),
-    b = completeCost(after);
-  if (a === null || b === null) return "Incomplete costs";
+  const a = costSummary(before),
+    b = costSummary(after);
+  if (a.partial || a.unresolved || b.partial || b.unresolved) return "Incomplete costs";
   // Ignore arithmetic noise below the displayed USD precision.
-  const delta = Number((b - a).toFixed(8));
+  const delta = Number((b.total - a.total).toFixed(8));
   if (delta === 0) return price(0);
   return (delta > 0 ? "+" : "") + price(delta);
 }
@@ -53,7 +48,16 @@ function differences(a: Branch, b: Branch) {
     changes.push((a.report.ending + " → " + b.report.ending).replaceAll("_", " "));
   const cost = (n: Branch) =>
     price(n.report.reported_cost_usd) + (n.report.missing_cost_steps.length ? " + ?" : "");
-  if (cost(a) !== cost(b)) changes.push(cost(a) + " → " + cost(b));
+  if (cost(a) !== cost(b)) {
+    changes.push(cost(a) + " → " + cost(b));
+  } else {
+    // Several changes below the per-agent display precision may add up to a visible delta.
+    const before = a.report.reported_cost_usd,
+      after = b.report.reported_cost_usd;
+    if (before !== null && after !== null && before !== after) {
+      changes.push(after > before ? "Cost up < $0.00000001" : "Cost down < $0.00000001");
+    }
+  }
   return changes;
 }
 

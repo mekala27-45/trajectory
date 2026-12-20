@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { branches, layout, parseReport, type Report, type Branch } from "./report";
-import { compareAgents, costChange, price, failed } from "./comparison";
+import { compareAgents, costChange, costSummary, price, failed } from "./comparison";
 import sample from "./sample.json";
 import s from "./map.module.css";
 
@@ -263,9 +263,7 @@ function Tree({ first, all, title, initial }: Run & { title: string; initial?: B
   const ranked = [...all].sort(
     (a, b) => (b.report.reported_cost_usd ?? -1) - (a.report.reported_cost_usd ?? -1),
   );
-  const total = all.reduce((sum, n) => sum + (n.report.reported_cost_usd ?? 0), 0);
-  const partial = all.some((n) => n.report.missing_cost_steps.length > 0);
-  const unresolved = all.some((n) => n.report.handoffs.some((h) => h.status !== "embedded"));
+  const { total, partial, unresolved } = costSummary(all);
   const report = selected.report;
   const trail: Branch[] = [];
   for (let n: Branch | undefined = selected; n; n = n.parent) trail.unshift(n);
@@ -487,7 +485,7 @@ function Tree({ first, all, title, initial }: Run & { title: string; initial?: B
               </button>
             ))}
           </div>
-          {partial && <p className={s.note}>Subtotal excludes unpriced steps.</p>}
+          {partial && <p className={s.note}>Subtotal excludes unpriced agents and steps.</p>}
           {unresolved && (
             <p className={s.note}>Only embedded agents and the root are included in costs.</p>
           )}

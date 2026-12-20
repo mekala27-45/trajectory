@@ -215,3 +215,34 @@ test("reordering identical costs does not create a negative zero or a change", a
   await expect(panel.getByText("Removed")).toBeVisible();
   await expect(panel.locator("b")).toHaveText("-$0.30");
 });
+
+test("small agent changes still explain a visible cost delta", async ({ page }) => {
+  await page.goto("/agents/");
+  const run = (cost: number) => ({
+    ...root,
+    children: ["Writer", "Tester"].map((agent) => ({
+      ...root,
+      agent,
+      trajectory_id: agent,
+      reported_cost_usd: cost,
+    })),
+  });
+  await openReport(page, run(0.01));
+  await compare(page, run(0.010000004));
+  const panel = page.getByRole("region", { name: "Run comparison" });
+  await expect(panel.locator("b")).toHaveText("+$0.00000001");
+  await expect(panel.getByText("Cost up < $0.00000001")).toHaveCount(2);
+  await expect(panel.getByText("No changes in the compared fields.")).toHaveCount(0);
+});
+
+test("a child with no reported price makes both views incomplete", async ({ page }) => {
+  await page.goto("/agents/");
+  const child = { ...root, agent: "Worker", trajectory_id: "w" };
+  const baseline = { ...root, reported_cost_usd: 0.25, children: [child] };
+  await openReport(page, baseline);
+  const tree = page.getByRole("region", { name: "Execution trace" });
+  await expect(tree.getByText("$0.25 reported")).toBeVisible();
+  await compare(page, { ...baseline, children: [{ ...child, reported_cost_usd: null }] });
+  await expect(tree.getByText("$0.25 subtotal")).toBeVisible();
+  await expect(page.getByText("Incomplete costs")).toBeVisible();
+});
