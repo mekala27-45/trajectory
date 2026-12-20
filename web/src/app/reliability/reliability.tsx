@@ -14,6 +14,7 @@ import {
   type Observation,
 } from "@/lib/reliability";
 import type { FailureModeSpec } from "@/lib/types";
+import { TrialInspector } from "./trial-inspector";
 
 const selectStyle =
   "mt-1 block w-full min-w-0 truncate rounded-md border border-line-strong bg-sunken p-2.5 text-sm text-fg";
@@ -164,15 +165,10 @@ export function Reliability({
               </div>
             ))}
           </div>
-          <div className="mb-2 flex h-6 gap-0.5" aria-hidden="true">
-            {ordered.map((p) => (
-              <span
-                key={JSON.stringify([p.task, p.seed])}
-                title={p.task + " · seed " + p.seed + " · " + outcomes[p.outcome]!.name}
-                className={"flex-1 rounded-sm " + outcomes[p.outcome]!.bg}
-              />
-            ))}
-          </div>
+          <TrialInspector
+            key={JSON.stringify([index, policy.baseline, policy.candidate])}
+            report={report}
+          />
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
             {Object.entries(outcomes).map(([kind, { name, bg }]) => (
               <span className="flex items-center gap-1.5" key={kind}>
@@ -273,9 +269,10 @@ export function Reliability({
         <div className="mt-3 max-w-3xl space-y-3 text-muted">
           <p>
             Each trial is a task and seed. The policy pins every observed trial in this panel. Both
-            agents need exactly one run per trial. Missing or duplicate runs and different positive
-            hidden test totals block the check and stay out of both solve rates. A run with no
-            verification stays unsolved. Matching counts alone cannot prove the tests are identical.
+            agents need exactly one run per trial. Missing or duplicate runs, different positive
+            test totals and mismatched verifier identities block the check and stay out of both
+            rates. Two unknown identities keep the historical count check. A missing identity on
+            just one side puts the trial on hold.
           </p>
           <p>
             These are pooled counts. The leaderboard averages rates across seeds. A loss means the
@@ -352,6 +349,14 @@ export function Reliability({
                 </div>
                 {protectedTasks.has(p.task) && (
                   <span className="text-xs font-medium text-accent">Protected task</span>
+                )}
+                {p.verifier !== "unpaired" && (
+                  <p className="mt-1 text-xs">
+                    {p.verifier === "matched" && "Verifier matched"}
+                    {p.verifier === "unknown" && "Verifier unknown on both runs"}
+                    {p.verifier === "different" && "Verifier identities differ"}
+                    {p.verifier === "one-sided" && "Verifier identity missing on one side"}
+                  </p>
                 )}
                 {p.differentTotals && (
                   <p className="mt-1 text-xs text-warn">Hidden test totals differ</p>

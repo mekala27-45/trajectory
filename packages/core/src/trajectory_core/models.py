@@ -518,6 +518,11 @@ class Verification(StrictModel):
     """Result of running the hidden tests after the agent phase."""
 
     passed: bool = Field(description="True only when every hidden test passed.")
+    verifier_sha256: str | None = Field(
+        default=None,
+        pattern=r"^[0-9a-f]{64}$",
+        description="Digest of hidden test files and verification settings, absent on older runs.",
+    )
     tests_passed: int = Field(ge=0, description="Number of hidden tests that passed.")
     tests_total: int = Field(
         ge=0,
@@ -842,6 +847,12 @@ class Run(StrictModel):
     )
     error: str | None = Field(default=None, description="Harness level error that ended the run.")
 
+    def bundle_bytes(self) -> bytes:
+        """Preserve pre-identity bundle hashes, including every other explicit null."""
+        if self.verification is not None and self.verification.verifier_sha256 is None:
+            return self.model_dump_json(exclude={"verification": {"verifier_sha256"}}).encode()
+        return self.model_dump_json().encode()
+
     @computed_field  # type: ignore[prop-decorator]
     @property
     def wall_clock_s(self) -> float:
@@ -1056,6 +1067,11 @@ class RunSummary(StrictModel):
     solved: bool = Field(description="Whether every hidden test passed.")
     tests_passed: int = Field(ge=0, description="Hidden tests that passed.")
     tests_total: int = Field(ge=0, description="Hidden tests discovered.")
+    verifier_sha256: str | None = Field(
+        default=None,
+        pattern=r"^[0-9a-f]{64}$",
+        description="Digest of hidden test files and verification settings, absent on older runs.",
+    )
     partial_credit: float = Field(ge=0.0, le=1.0, description="Metric 2.")
     step_efficiency: float | None = Field(default=None, description="Metric 3, null on failures.")
     tool_call_validity: float = Field(ge=0.0, le=1.0, description="Metric 4.")
@@ -1090,6 +1106,7 @@ class RunSummary(StrictModel):
             solved=run.solved,
             tests_passed=verification.tests_passed if verification else 0,
             tests_total=verification.tests_total if verification else 0,
+            verifier_sha256=verification.verifier_sha256 if verification else None,
             partial_credit=metrics.partial_credit if metrics else 0.0,
             step_efficiency=metrics.step_efficiency if metrics else None,
             tool_call_validity=metrics.tool_call_validity if metrics else 1.0,

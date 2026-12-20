@@ -55,7 +55,7 @@ def bundle_content_hash(runs: list[Run]) -> str:
     """
     digest = hashlib.sha256()
     for run in sorted(runs, key=lambda r: r.id):
-        digest.update(run.model_dump_json(exclude_none=False).encode())
+        digest.update(run.bundle_bytes())
     return digest.hexdigest()
 
 

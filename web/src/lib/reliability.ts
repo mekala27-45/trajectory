@@ -13,14 +13,29 @@ export type Observation = Pick<
   | "solved"
   | "tests_passed"
   | "tests_total"
+  | "verifier_sha256"
   | "status"
   | "premature_termination"
   | "failure_modes"
   | "steps"
 >;
 
+// A full run nests the digest under verification. Summaries flatten it.
+type GradedRow = Observation & { verification?: Pick<Observation, "verifier_sha256"> | null };
+
+function verifierIdentity(run: GradedRow) {
+  const flat = run.verifier_sha256;
+  const nested = run.verification?.verifier_sha256;
+  if (flat != null && nested != null && flat !== nested)
+    throw new Error("Conflicting verifier identities for run " + run.id + ".");
+  const digest = flat ?? nested;
+  if (digest != null && (typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest)))
+    throw new Error("Invalid verifier identity for run " + run.id + ".");
+  return digest;
+}
+
 // Both exports include only the fields used by this comparison.
-export function observation(run: Observation): Observation {
+export function observation(run: GradedRow): Observation {
   return {
     id: run.id,
     suite: run.suite,
@@ -31,6 +46,7 @@ export function observation(run: Observation): Observation {
     solved: run.solved,
     tests_passed: run.tests_passed,
     tests_total: run.tests_total,
+    verifier_sha256: verifierIdentity(run),
     status: run.status,
     premature_termination: run.premature_termination,
     failure_modes: run.failure_modes,
@@ -101,6 +117,7 @@ export function panelsFor(runs: Observation[]): Panel[] {
     ) {
       throw new Error("Invalid hidden test counts for run " + run.id + ".");
     }
+    verifierIdentity(run);
     if (ids.has(run.id)) throw new Error("Duplicate run ID: " + run.id);
     ids.add(run.id);
     const group = JSON.stringify([run.suite, run.backend, scripted(run.model)]);
@@ -195,6 +212,15 @@ function prepare(runs: Observation[], policy: Policy | MatrixPolicy) {
   return { panel, models, protectedTasks: new Set(protectedTasks) };
 }
 
+function verifierMatch(a?: Observation, b?: Observation) {
+  if (!a || !b) return "unpaired";
+  const left = a.verifier_sha256,
+    right = b.verifier_sha256;
+  if (left == null && right == null) return "unknown";
+  if (left == null || right == null) return "one-sided";
+  return left === right ? "matched" : "different";
+}
+
 function score(index: ReturnType<typeof prepare>, policy: Policy) {
   const { panel, models, protectedTasks } = index;
   const { baseline, candidate, minSolvePercent, maxLosses, maxErrors } = policy;
@@ -211,8 +237,9 @@ function score(index: ReturnType<typeof prepare>, policy: Policy) {
     const b = right.length === 1 ? right[0] : undefined;
     const differentTotals =
       !!a && !!b && a.tests_total > 0 && b.tests_total > 0 && a.tests_total !== b.tests_total;
+    const verifier = verifierMatch(a, b);
     const outcome =
-      !a || !b || differentTotals
+      !a || !b || differentTotals || verifier === "different" || verifier === "one-sided"
         ? "unpaired"
         : a.solved
           ? b.solved
@@ -226,6 +253,7 @@ function score(index: ReturnType<typeof prepare>, policy: Policy) {
       seed,
       outcome,
       differentTotals,
+      verifier,
       baseline: a,
       candidate: b,
       baselineCount: left.length,
@@ -251,6 +279,9 @@ function score(index: ReturnType<typeof prepare>, policy: Policy) {
   const issues: string[] = [];
   if (pairs.some((p) => !p.baseline || !p.candidate)) issues.push("Missing or repeated trials");
   if (pairs.some((p) => p.differentTotals)) issues.push("Hidden test totals differ");
+  if (pairs.some((p) => p.verifier === "different")) issues.push("Verifier identities differ");
+  if (pairs.some((p) => p.verifier === "one-sided"))
+    issues.push("Verifier identity missing on one side");
   if (count > 0 && second.solved * 100 < minSolvePercent * count)
     issues.push("Solve rate below target");
   if (protectedLosses > 0) issues.push("Lost a protected task");

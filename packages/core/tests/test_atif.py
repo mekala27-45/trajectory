@@ -16,7 +16,7 @@ from trajectory_core.atif import (
     validate,
 )
 from trajectory_core.models import FailureModeId, Run, SandboxBackend
-from trajectory_core.testing import make_task
+from trajectory_core.testing import make_run, make_task, make_verification
 
 ROOT = Path(__file__).resolve().parents[3]
 # Every committed record: the scripted matrix and the real model runs, which carry
@@ -87,6 +87,61 @@ class TestRoundTrip:
                 assert back.verification.exit_code == run.verification.exit_code
                 assert back.verification.parse_ok == run.verification.parse_ok
                 assert back.verification.passed == run.verification.passed
+
+    def test_invalid_verifier_identity_cannot_turn_a_failed_run_into_a_solve(self):
+        task = make_task(expected_tests=4)
+        verification = make_verification(passed=False, exit_code=1)
+        verification.verifier_sha256 = "a" * 64
+        doc = run_to_atif(make_run(verification=verification), task)
+        restored = atif_to_run(doc, task)
+        assert not restored.solved
+        assert restored.verification == verification
+
+        # All four tests passed, but the verifier exited unsuccessfully.
+        record = doc["extra"]["trajectory"]
+        assert record["tests_passed"] == record["tests_total"] == 4
+        record["verification"]["verifier_sha256"] = "broken"
+        with pytest.raises(AtifError, match="verification"):
+            atif_to_run(doc, task)
+
+    def test_counts_are_only_a_fallback_for_exports_without_a_verification_field(self):
+        task = make_task(expected_tests=4)
+        doc = run_to_atif(make_run(verification=make_verification()), task)
+        record = doc["extra"]["trajectory"]
+        del record["verification"]
+        legacy = atif_to_run(doc, task)
+        assert legacy.solved
+        assert legacy.verification is not None
+        assert legacy.verification.verifier_sha256 is None
+
+        record["verification"] = None
+        assert atif_to_run(doc, task).verification is None
+        record["verification"] = []
+        with pytest.raises(AtifError, match="verification"):
+            atif_to_run(doc, task)
+
+    @pytest.mark.parametrize("count", [None, 0])
+    def test_empty_legacy_counts_leave_the_run_unverified(self, count):
+        task = make_task()
+        doc = run_to_atif(make_run(verification=make_verification()), task)
+        record = doc["extra"]["trajectory"]
+        del record["verification"]
+        record.update(tests_passed=count, tests_total=count)
+        assert atif_to_run(doc, task).verification is None
+
+    @pytest.mark.parametrize("legacy", [True, False])
+    @pytest.mark.parametrize("passed,total", [(True, 1), (1, True), (1.0, 1), (-1, 1), (2, 1)])
+    def test_invalid_counts_cannot_score_a_run(self, legacy, passed, total):
+        task = make_task(expected_tests=1)
+        doc = run_to_atif(make_run(verification=make_verification()), task)
+        record = doc["extra"]["trajectory"]
+        if legacy:
+            del record["verification"]
+        else:
+            record = record["verification"]
+        record.update(tests_passed=passed, tests_total=total)
+        with pytest.raises(AtifError, match="verification"):
+            atif_to_run(doc, task)
 
     def test_an_import_is_kept_off_the_leaderboard(self, recorded: list[Run]):
         task = _task_for(recorded[0])

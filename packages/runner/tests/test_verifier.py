@@ -118,10 +118,10 @@ class TestJsonVerification:
             {"passed": 3, "total": 2},
         ],
     )
-    def test_invalid_counts_fail_closed_even_after_a_valid_report(self, tmp_path, report):
+    def test_invalid_counts_fail_closed_even_after_a_valid_report(self, task_dir, report):
         task = make_task(verify_parser=VerifyParser.JSON_REPORT, expected_tests=2)
         sandbox = Mock(spec=Sandbox)
-        sandbox.task_dir = tmp_path
+        sandbox.task_dir = task_dir
         sandbox.exec.return_value = ExecResult(
             exit_code=0,
             stdout='{"passed": 2, "total": 2}\n' + json.dumps(report),
@@ -133,15 +133,16 @@ class TestJsonVerification:
 
         result = verify(task, sandbox)
 
+        assert result.verifier_sha256 is not None
         assert result.passed is False
         assert result.parse_ok is False
         assert (result.tests_passed, result.tests_total) == (0, 2)
         assert result.partial_credit == 0.0
 
-    def test_zero_tests_is_parseable_but_cannot_pass(self, tmp_path):
+    def test_zero_tests_is_parseable_but_cannot_pass(self, task_dir):
         task = make_task(verify_parser=VerifyParser.JSON_REPORT)
         sandbox = Mock(spec=Sandbox)
-        sandbox.task_dir = tmp_path
+        sandbox.task_dir = task_dir
         sandbox.exec.return_value = ExecResult(
             exit_code=0,
             stdout='{"passed": 0, "total": 0}',
@@ -153,6 +154,7 @@ class TestJsonVerification:
 
         result = verify(task, sandbox)
 
+        assert result.verifier_sha256 is not None
         assert result.passed is False
         assert result.parse_ok is True
         assert (result.tests_passed, result.tests_total) == (0, 0)

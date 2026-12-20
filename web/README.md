@@ -33,8 +33,25 @@ A solved run must show a positive total with all hidden tests passed. A summary 
 claims a solve with 0 of 3 passing is invalid. An unsolved 0 of 0 stays in the sample
 because some runs have no verification. A verifier can also reject a run even when all
 counts match. When two known positive totals differ on one trial, the pair is shown as
-unpaired, excluded from both rates and held for review. Equal counts cannot prove that
-test contents are identical.
+unpaired, excluded from both rates and held for review.
+
+Select a column in the trial inspector or use the arrow keys. The top mark is the
+baseline and the bottom mark is the candidate. The inspector opens on an excluded
+trial first, then a lost solve if all trials pair. Check the verdicts and expand
+the fingerprints to see exactly what the comparison used. Selection leaves the
+release policy and exported report unchanged.
+
+Two agents can both pass 3 of 3 after an assertion changes. New runs carry
+`verifier_sha256` so the dashboard and CLI also hold a pair if the digests differ
+or only one is present. Both rates exclude that trial. If neither run has a digest,
+the report marks the verifier as unknown and keeps the historical count check.
+Rerun both agents under the same verifier to resolve a mismatch.
+
+The runner hashes relative paths and file contents in `verify/`, the command,
+parser, timeout, expected count and verification environment overrides. Links in
+the verifier are rejected. The random canary and agent workspace are excluded.
+Matching digests do not establish that the image, harness or runtime was identical.
+API deployments need migration `d310fbca2189` before ingesting new runs.
 
 ### Compare a release across agents
 

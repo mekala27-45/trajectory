@@ -38,7 +38,7 @@ def _content_hash(bundle: ResultsBundle) -> str:
 
     digest = hashlib.sha256()
     for run in sorted(bundle.runs, key=lambda r: r.id):
-        digest.update(run.model_dump_json(exclude_none=False).encode())
+        digest.update(run.bundle_bytes())
     return digest.hexdigest()
 
 
