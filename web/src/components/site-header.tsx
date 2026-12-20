@@ -5,6 +5,7 @@ import { ThemeToggle } from "./theme-toggle";
 const NAV = [
   { href: "/", label: "Leaderboard" },
   { href: "/reliability/", label: "Reliability" },
+  { href: "/agents/", label: "Agent map" },
   { href: "/failures/", label: "Failure modes" },
   { href: "/guide/", label: "Guide" },
 ] as const;
@@ -18,7 +19,7 @@ export function SiteHeader() {
           <span className="font-display text-[19px] font-medium tracking-[-0.01em] group-hover:text-accent">
             trajectory
           </span>
-          <span className="hidden truncate pl-1 text-xs text-dim sm:inline">
+          <span className="hidden truncate pl-1 text-xs text-dim lg:inline">
             evaluation harness for coding agents
           </span>
         </Link>
@@ -30,7 +31,7 @@ export function SiteHeader() {
             <Link
               key={item.href}
               href={item.href}
-              className="rounded-md px-1 py-1 text-[12px] sm:px-2 sm:text-[13px] text-muted hover:bg-hover hover:text-fg"
+              className="rounded-md px-0.5 py-1 text-[11px] sm:px-2 sm:text-[13px] text-muted hover:bg-hover hover:text-fg"
             >
               {item.label}
             </Link>
