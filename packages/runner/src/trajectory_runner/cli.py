@@ -30,6 +30,7 @@ from rich.text import Text
 
 from trajectory_core.aggregate import failure_mode_counts, leaderboard
 from trajectory_core.atif import AtifError, atif_to_run, run_to_atif
+from trajectory_core.atif_report import agent_report
 from trajectory_core.failure_modes import TAXONOMY, classify_rules, taxonomy_table
 from trajectory_core.judge import LiteLLMJudge, judge_run, measure_agreement, verdict_to_hits
 from trajectory_core.models import (
@@ -672,6 +673,17 @@ def export_atif(
         doc = run_to_atif(run, tasks.get(run.task_id), tool_definitions=definitions)
         (out / f"{run.id}.json").write_text(json.dumps(doc, indent=2), encoding="utf-8")
     console.print(f"{len(runs)} trajectory file(s) written to {out}")
+
+
+@app.command("agent-report")
+def report_agents(path: Annotated[Path, typer.Argument(help="An ATIF trajectory file.")]) -> None:
+    """Print JSON with handoffs, errors and reported costs for each embedded agent."""
+    try:
+        report = agent_report(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError, RecursionError) as exc:
+        fail(f"could not read agent report from {path}: {exc}")
+        return
+    typer.echo(json.dumps(report, indent=2, allow_nan=False))
 
 
 @import_app.command("atif")

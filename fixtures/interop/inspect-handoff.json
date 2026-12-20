@@ -1,0 +1,82 @@
+{
+  "schema_version": "ATIF-v1.8",
+  "session_id": "pilot",
+  "trajectory_id": "pilot",
+  "agent": {
+    "name": "inspect_ai",
+    "version": "0.3.298",
+    "model_name": "mockllm/model"
+  },
+  "steps": [
+    {
+      "step_id": 1,
+      "source": "user",
+      "message": "Check the failing tests."
+    },
+    {
+      "step_id": 2,
+      "source": "agent",
+      "model_name": "mockllm/model",
+      "message": "I'll ask a second agent.",
+      "metrics": {
+        "prompt_tokens": 12,
+        "completion_tokens": 4,
+        "cached_tokens": 0,
+        "cost_usd": 0.01
+      }
+    },
+    {
+      "step_id": 3,
+      "source": "agent",
+      "message": "",
+      "observation": {
+        "results": [
+          {
+            "subagent_trajectory_ref": [
+              {
+                "trajectory_id": "review"
+              }
+            ]
+          }
+        ]
+      },
+      "llm_call_count": 0
+    }
+  ],
+  "extra": {
+    "sample_id": 1,
+    "epoch": 1,
+    "scores": {},
+    "error": null,
+    "limit": null
+  },
+  "subagent_trajectories": [
+    {
+      "schema_version": "ATIF-v1.8",
+      "trajectory_id": "review",
+      "agent": {
+        "name": "review",
+        "version": "0.3.298"
+      },
+      "steps": [
+        {
+          "step_id": 1,
+          "source": "user",
+          "message": "Review the failure."
+        },
+        {
+          "step_id": 2,
+          "source": "agent",
+          "model_name": "mockllm/model",
+          "message": "One test still fails.",
+          "metrics": {
+            "prompt_tokens": 12,
+            "completion_tokens": 4,
+            "cached_tokens": 0,
+            "cost_usd": 0.04
+          }
+        }
+      ]
+    }
+  ]
+}
