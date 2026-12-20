@@ -221,6 +221,38 @@ class TestForeignImport:
         # It stopped and said done with the tests still failing: premature success.
         assert FailureModeId.PREMATURE_SUCCESS in {hit.id for hit in run.failure_modes}
 
+    def test_terminal_subagent_dispatch_does_not_claim_completion(self):
+        doc = _foreign()
+        doc["schema_version"] = "ATIF-v1.8"
+        doc["steps"].extend(
+            [
+                {"step_id": 2, "source": "agent", "message": "I'll ask a second agent."},
+                {
+                    "step_id": 3,
+                    "source": "agent",
+                    "message": "",
+                    "llm_call_count": 0,
+                    "observation": {
+                        "results": [{"subagent_trajectory_ref": [{"trajectory_id": "review"}]}]
+                    },
+                },
+            ]
+        )
+        run = atif_to_run(doc, make_task(), reward=0.0)
+        assert run.steps == []
+        assert FailureModeId.PREMATURE_SUCCESS not in {hit.id for hit in run.failure_modes}
+
+    @pytest.mark.parametrize(
+        "message",
+        ["  ", [], [{"type": "image", "source": {"media_type": "image/png", "path": "log.png"}}]],
+    )
+    def test_a_turn_without_text_leaves_the_last_tool_action_intact(self, message):
+        doc = _foreign(("Bash", {"command": "pytest"}, "1 failed"))
+        doc["steps"].append({"step_id": 3, "source": "agent", "message": message})
+        run = atif_to_run(doc, make_task(), reward=0.0)
+        assert [step.tool_name for step in run.steps] == ["bash"]
+        assert FailureModeId.PREMATURE_SUCCESS not in {hit.id for hit in run.failure_modes}
+
     def test_a_trajectory_that_ends_mid_action_has_no_finish(self):
         doc = _foreign(("Bash", {"command": "pytest -q"}, "1 failed"))
         run = atif_to_run(doc, make_task(), reward=0.0)
