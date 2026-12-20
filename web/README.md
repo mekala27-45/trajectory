@@ -9,10 +9,30 @@ Main routes:
 | ------------- | -------------------------------------------------------------------------------- |
 | `/`           | Leaderboard. One row per model, suite and sandbox backend, plus the task list.   |
 | `/reliability` | Compare paired trials, filter regressions and export a reusable release policy. |
+| `/agents` | Inspect handoffs, errors and reported costs in an ATIF agent report. |
 | `/guide` | Guide to reading evaluations and interpreting their limits. |
 | `/tasks/[id]` | One task: what is broken, and every model's result on it with the spread.        |
 | `/runs/[id]`  | Trajectory replay. Every step, its arguments, its output, and the modes flagged. |
 | `/failures`   | The ten failure modes, their definitions, and their distribution.                |
+
+## Agent map
+
+Open `/agents/` and select **Patch author**. Steps 3 and 5 delegate to the same
+test runner. **Find error** reveals the failing step even inside a collapsed branch.
+This six-agent example is synthetic. The $0.091 subtotal excludes an unpriced step.
+An ending describes the last agent turn and says nothing about the task verdict.
+
+For your own trace, run the following command with the Trajectory CLI installed.
+
+```sh
+trajectory agent-report trace.json > report.json
+```
+
+Choose **Open report** and select `report.json`. The viewer reads the summary in
+your browser and never follows external references. Each embedded agent contributes
+its own reported cost once, even after multiple handoffs. Dashed lines indicate
+children without a matching parent handoff. Reports are limited to 1 MiB, 250 agents
+and 24 levels below the root.
 
 ## Release check
 

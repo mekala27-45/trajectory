@@ -1,0 +1,102 @@
+{
+  "trajectory_id": "root",
+  "agent": "Coordinator",
+  "ending": "handoff",
+  "reported_error": false,
+  "error_steps": [],
+  "reported_cost_usd": 0.012,
+  "missing_cost_steps": [],
+  "handoffs": [
+    {
+      "step_id": 3,
+      "trajectory_id": "patch",
+      "status": "embedded"
+    },
+    {
+      "step_id": 4,
+      "trajectory_id": "review",
+      "status": "embedded"
+    }
+  ],
+  "children": [
+    {
+      "trajectory_id": "patch",
+      "agent": "Patch author",
+      "ending": "handoff",
+      "reported_error": false,
+      "error_steps": [],
+      "reported_cost_usd": 0.035,
+      "missing_cost_steps": [],
+      "handoffs": [
+        {
+          "step_id": 3,
+          "trajectory_id": "tests",
+          "status": "embedded"
+        },
+        {
+          "step_id": 4,
+          "trajectory_id": "lint",
+          "status": "embedded"
+        },
+        {
+          "step_id": 5,
+          "trajectory_id": "tests",
+          "status": "embedded"
+        }
+      ],
+      "children": [
+        {
+          "trajectory_id": "tests",
+          "agent": "Test runner",
+          "ending": "tool_calls",
+          "reported_error": false,
+          "error_steps": [3],
+          "reported_cost_usd": 0.018000000000000002,
+          "missing_cost_steps": [],
+          "handoffs": [],
+          "children": []
+        },
+        {
+          "trajectory_id": "lint",
+          "agent": "Lint check",
+          "ending": "text",
+          "reported_error": false,
+          "error_steps": [],
+          "reported_cost_usd": 0.005,
+          "missing_cost_steps": [],
+          "handoffs": [],
+          "children": []
+        }
+      ]
+    },
+    {
+      "trajectory_id": "review",
+      "agent": "Reviewer",
+      "ending": "handoff",
+      "reported_error": false,
+      "error_steps": [],
+      "reported_cost_usd": 0.021,
+      "missing_cost_steps": [],
+      "handoffs": [
+        {
+          "step_id": 3,
+          "trajectory_id": "docs",
+          "status": "embedded"
+        }
+      ],
+      "children": [
+        {
+          "trajectory_id": "docs",
+          "agent": "Docs check",
+          "ending": "text",
+          "reported_error": false,
+          "error_steps": [],
+          "reported_cost_usd": null,
+          "missing_cost_steps": [2],
+          "handoffs": [],
+          "children": []
+        }
+      ]
+    }
+  ]
+}
