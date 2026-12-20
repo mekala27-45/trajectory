@@ -39,6 +39,10 @@ them.
    comes from scripted offline policies rather than language models, which is stated in full.
    The real model results are a separate, smaller measurement with their own limitations.
 
+## Compare releases over time
+
+[Trajectory Lab](lab/README.md) stores experiment snapshots locally, checks a candidate against a pinned baseline and exports an offline dashboard. Inspect which run IDs changed after a retry, see which tasks lack error-free comparisons and replay a saved decision. The lab runs on Node with SQLite and the committed records.
+
 ## Review a change before shipping it
 
 1. Open **[Reliability](https://mekala27-45.github.io/trajectory/reliability/)**. Select a baseline and candidate from the same suite and backend. Hosted models and scripted agents have separate panels.
@@ -117,10 +121,14 @@ worth more than the table. Read that before quoting any of this.
 
 ## Quickstart
 
+You need Python 3.12, [uv](https://docs.astral.sh/uv/) and a running Docker daemon. Each
+task runs in its own container, so Docker is what keeps model generated shell commands off
+your machine.
+
 ```bash
 # from a clone, which is also where the twelve tasks live
 git clone https://github.com/mekala27-45/trajectory && cd trajectory
-uv sync --all-packages
+uv sync --all-packages --all-extras
 
 # offline, no key, no spend: a scripted policy against one task
 uv run trajectory run --task py-failing-suite-01 --model stub:methodical
@@ -146,6 +154,19 @@ with its 95th percentile, and an estimated cost at the list prices in
 carries its source and the date it was read. `trajectory report` adds the same per model and
 per task. [docs/metrics.md](docs/metrics.md#tokens-model-latency-and-the-estimated-cost) has
 the definitions, and what the estimate leaves out.
+
+With no Docker daemon the run stops and says so. For a scripted policy you can opt out of
+isolation and run the task on the host instead. Never do this with a real model:
+
+```bash
+TRAJECTORY_ALLOW_LOCAL_SANDBOX=1 uv run trajectory run --task py-failing-suite-01 \
+  --model stub:methodical --backend local
+```
+
+The scripted policy is deterministic, so that run solves the task in 6 steps with 8 of 8
+hidden tests passing, the same as in a container. `--all-extras` brings in the OpenTelemetry SDK that `--trace` below needs;
+`uv sync --all-packages` alone leaves it out, and `packages/runner/tests/test_tracing.py`
+then fails to import.
 
 From a checkout, `make install` then `make check`. If you have no `make`, which includes a
 default Windows install, [CONTRIBUTING.md](CONTRIBUTING.md#without-make) lists the direct

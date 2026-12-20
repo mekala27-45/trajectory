@@ -96,6 +96,12 @@ editable. They do not establish statistical significance. Keep the harness, task
 definitions, scoring and budgets consistent for comparisons over time. The summaries
 cannot confirm those controls or detect trials absent from the first export.
 
+### How seed choices affect the lead
+
+Expand **Seed sensitivity** to compare one shared seed across all tasks with one paired seed selected independently for each task. Counts include distinct seeds even if their verdicts match. Tasks with one seed contribute a fixed result. A missing or repeated trial disables this analysis. The second row keeps only complete selections with no errors on either side.
+
+This is a descriptive check over recorded choices. It leaves the release rule and both pooled solve rates unchanged. The JSON report adds `seedSensitivity`, including exact counts as decimal strings. For comparisons across multiple result bundles, see [Trajectory Lab](../lab/README.md).
+
 ## Two data sources, one client
 
 `src/lib/api.ts` is the only place that reads data. It has two implementations behind one set of

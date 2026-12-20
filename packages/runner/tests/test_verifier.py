@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
+from unittest.mock import Mock
+
 import pytest
 
 from trajectory_core.models import VerifyParser
 from trajectory_core.testing import make_task
-from trajectory_runner.sandbox import LocalSandbox
+from trajectory_runner.sandbox import ExecResult, LocalSandbox, Sandbox
 from trajectory_runner.verifier import (
     VerificationError,
     parse_go_test,
@@ -86,6 +89,74 @@ class TestJsonReportParser:
 
     def test_no_json_returns_nothing(self):
         assert parse_json_report("all good\n") is None
+
+    @pytest.mark.parametrize("field", ["passed", "total"])
+    @pytest.mark.parametrize("value", [None, True, False, "1", 1.0, 1.5, [], {}])
+    def test_counts_must_be_integers_without_coercion(self, field, value):
+        payload = {"passed": 1, "total": 2, field: value}
+        assert parse_json_report(json.dumps(payload)) is None
+
+    @pytest.mark.parametrize("passed,total", [(-1, 2), (0, -1), (3, 2)])
+    def test_rejects_counts_outside_the_reported_test_set(self, passed, total):
+        assert parse_json_report(json.dumps({"passed": passed, "total": total})) is None
+
+    def test_zero_tests_preserves_the_empty_report(self):
+        assert parse_json_report('{"passed": 0, "total": 0}') == (0, 0)
+
+    def test_an_invalid_final_count_does_not_revive_an_earlier_report(self):
+        output = '{"passed": 2, "total": 2}\n{"passed": 3, "total": 2}\n'
+        assert parse_json_report(output) is None
+
+
+class TestJsonVerification:
+    @pytest.mark.parametrize(
+        "report",
+        [
+            {"passed": None, "total": 2},
+            {"passed": True, "total": 2},
+            {"passed": 1.5, "total": 2},
+            {"passed": 3, "total": 2},
+        ],
+    )
+    def test_invalid_counts_fail_closed_even_after_a_valid_report(self, tmp_path, report):
+        task = make_task(verify_parser=VerifyParser.JSON_REPORT, expected_tests=2)
+        sandbox = Mock(spec=Sandbox)
+        sandbox.task_dir = tmp_path
+        sandbox.exec.return_value = ExecResult(
+            exit_code=0,
+            stdout='{"passed": 2, "total": 2}\n' + json.dumps(report),
+            stderr="",
+            duration_ms=1,
+            truncated=False,
+            timed_out=False,
+        )
+
+        result = verify(task, sandbox)
+
+        assert result.passed is False
+        assert result.parse_ok is False
+        assert (result.tests_passed, result.tests_total) == (0, 2)
+        assert result.partial_credit == 0.0
+
+    def test_zero_tests_is_parseable_but_cannot_pass(self, tmp_path):
+        task = make_task(verify_parser=VerifyParser.JSON_REPORT)
+        sandbox = Mock(spec=Sandbox)
+        sandbox.task_dir = tmp_path
+        sandbox.exec.return_value = ExecResult(
+            exit_code=0,
+            stdout='{"passed": 0, "total": 0}',
+            stderr="",
+            duration_ms=1,
+            truncated=False,
+            timed_out=False,
+        )
+
+        result = verify(task, sandbox)
+
+        assert result.passed is False
+        assert result.parse_ok is True
+        assert (result.tests_passed, result.tests_total) == (0, 0)
+        assert result.partial_credit == 0.0
 
 
 def test_exit_code_parser_defers_to_the_exit_code():

@@ -298,6 +298,7 @@ function score(index: ReturnType<typeof prepare>, policy: Policy) {
     protectedLosses,
     gains,
     pairs,
+    seedSensitivity: pairs.length === count ? seedSensitivity(pairs) : null,
   };
 }
 
@@ -326,3 +327,84 @@ export function compareMatrix(runs: Observation[], policy: MatrixPolicy) {
 }
 
 export type Matrix = ReturnType<typeof compareMatrix>;
+
+type Choice = { seed: number; margin: number; error: boolean };
+type TaskChoices = { task: string; choices: Choice[] };
+
+// Count distinct recorded schedules, including different seeds with identical results.
+// A task contributes -1, 0 or +1 solves. We only keep the reachable margins.
+function countSchedules(tasks: TaskChoices[], excludeErrors: boolean) {
+  let ways = new Map([[0, 1n]]);
+  for (const { choices } of tasks) {
+    const next = new Map<number, bigint>();
+    for (const row of choices) {
+      if (excludeErrors && row.error) continue;
+      for (const [margin, count] of ways) {
+        const sum = margin + row.margin;
+        next.set(sum, (next.get(sum) ?? 0n) + count);
+      }
+    }
+    ways = next;
+    if (!ways.size) break;
+  }
+
+  let baseline = 0n;
+  let candidate = 0n;
+  const ties = ways.get(0) ?? 0n;
+  for (const [margin, count] of ways) {
+    if (margin < 0) baseline += count;
+    if (margin > 0) candidate += count;
+  }
+  // Decimal strings retain every digit through CLI and browser JSON exports.
+  return {
+    baseline: String(baseline),
+    candidate: String(candidate),
+    ties: String(ties),
+    total: String(baseline + candidate + ties),
+    distribution: [...ways]
+      .sort(([a], [b]) => a - b)
+      .map(([margin, count]) => ({ margin, count: String(count) })),
+  };
+}
+
+function seedSensitivity(
+  pairs: { task: string; seed: number; baseline?: Observation; candidate?: Observation }[],
+) {
+  const grouped = new Map<string, Choice[]>();
+  for (const { task, seed, baseline, candidate } of pairs) {
+    if (!baseline || !candidate) return null;
+    const choices = grouped.get(task) ?? [];
+    choices.push({
+      seed,
+      margin: Number(candidate.solved) - Number(baseline.solved),
+      error: baseline.status === "error" || candidate.status === "error",
+    });
+    grouped.set(task, choices);
+  }
+  const tasks = Array.from(grouped, ([task, choices]) => ({ task, choices }));
+  // A common seed must occur on every task. Never narrow the suite to fit one seed.
+  const common = new Map<number, { seed: number; margin: number; errors: number }>();
+  for (const { seed } of tasks[0]!.choices) common.set(seed, { seed, margin: 0, errors: 0 });
+  for (const { choices } of tasks) {
+    const index = new Map(choices.map((row) => [row.seed, row]));
+    for (const [seed, totals] of common) {
+      const row = index.get(seed);
+      if (!row) common.delete(seed);
+      else {
+        totals.margin += row.margin;
+        totals.errors += Number(row.error);
+      }
+    }
+  }
+
+  return {
+    tasks,
+    common: [...common.values()],
+    errorPairs: pairs.filter(
+      (row) => row.baseline?.status === "error" || row.candidate?.status === "error",
+    ).length,
+    blockedTasks: tasks.filter((t) => t.choices.every((row) => row.error)).map((t) => t.task),
+    all: countSchedules(tasks, false),
+    errorFree: countSchedules(tasks, true),
+  };
+}

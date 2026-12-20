@@ -40,3 +40,8 @@ test-results/
 *.log
 .vercel
 .fly
+
+# Local experiment registries
+/*.db
+/*.db-wal
+/*.db-shm

@@ -65,10 +65,10 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         if: steps.guard.outputs.run == 'true'
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
         if: steps.guard.outputs.run == 'true'
         with:
           version: "0.5.24"
@@ -103,9 +103,9 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.entries) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           version: "0.5.24"
           enable-cache: true
@@ -132,7 +132,7 @@ jobs:
           find runs -path '*/runs/*.json' -exec cp {} panel-out/ \; 2>/dev/null || true
           echo "::notice title=${{ matrix.slug }}::$(ls panel-out | wc -l) sealed run records"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: panel-${{ matrix.slug }}
@@ -149,16 +149,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         continue-on-error: true
         with:
           pattern: panel-*
           path: incoming
           merge-multiple: true
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           version: "0.5.24"
           enable-cache: true
