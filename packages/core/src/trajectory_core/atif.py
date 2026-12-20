@@ -541,23 +541,32 @@ def _verification(
             exit_code=0 if solved else 1,
             parse_ok=True,
         )
-    stored = recorded.get("verification")
-    if isinstance(stored, dict):
+    if "verification" in recorded:
+        stored = recorded["verification"]
+        if stored is None:
+            return None
+        # Rebuilding a rejected record from counts can turn a failed exit into a solve.
         try:
-            return Verification.model_validate(
-                {key: value for key, value in stored.items() if key != "partial_credit"}
-            )
-        except ValidationError:
-            pass  # a record this version cannot read falls back to the counts below
+            verification = Verification.model_validate(stored, strict=True)
+        except ValidationError as exc:
+            raise AtifError("invalid extra.trajectory.verification record") from exc
+        if verification.tests_passed > verification.tests_total:
+            raise AtifError("invalid verification counts")
+        return verification
+
     passed, total = recorded.get("tests_passed"), recorded.get("tests_total")
-    if isinstance(passed, int) and isinstance(total, int) and total > 0:
-        return Verification(
-            passed=passed == total,
-            tests_passed=passed,
-            tests_total=total,
-            stderr_tail="",
-            duration_ms=0,
-            exit_code=0 if passed == total else 1,
-            parse_ok=True,
-        )
-    return None
+    if passed is None and total is None:
+        return None
+    if type(passed) is not int or type(total) is not int or not 0 <= passed <= total:
+        raise AtifError("invalid legacy verification counts")
+    if total == 0:
+        return None
+    return Verification(
+        passed=passed == total,
+        tests_passed=passed,
+        tests_total=total,
+        stderr_tail="",
+        duration_ms=0,
+        exit_code=0 if passed == total else 1,
+        parse_ok=True,
+    )

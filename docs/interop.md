@@ -70,6 +70,12 @@ metrics its record can support. Three adaptations make the mapping honest:
   machine's trajectory, not a measurement this harness made. Nothing yet filters an `atif:`
   row out of an aggregate, so treat the prefix as a label, not a guarantee.
 
+Without an explicit reward, the importer uses the native verification record. A null
+record leaves the run unverified. A malformed record, including an invalid verifier
+fingerprint, raises `AtifError`. Only older exports that omit the field can fall back
+to test counts. Both formats require integer counts with `0 <= passed <= total`.
+Even a 4/4 count can accompany a failed verifier exit.
+
 **Round trip.** A native export imports back without loss. On every committed record, the
 scripted matrix and the real model runs alike, the steps, the outcome, the failure modes,
 the full score and the verification record, exit code included, come back identical, and
