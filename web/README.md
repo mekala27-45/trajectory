@@ -34,6 +34,25 @@ its own reported cost once, even after multiple handoffs. Dashed lines indicate
 children without a matching parent handoff. Reports are limited to 1 MiB, 250 agents
 and 24 levels below the root.
 
+### Compare two runs
+
+Choose **Compare example** to see a synthetic retry disappear and an error move
+from the test runner to the reviewer. For local data, use **Open report** for the
+baseline and **Compare report** for the candidate. Select either side of a change
+to inspect that agent in its original tree. Opening a new baseline clears the pair.
+
+The comparison matches exact names under paired parents. IDs may change between
+runs. Ambiguous matches and their descendants stay unpaired. Renames or moves
+appear as removals and additions. The comparison tracks error presence, error
+step counts, endings, local reported costs and incoming handoff counts. It counts
+missing and external references separately. An embedded child can have zero
+recorded handoffs. Step locations and link order are visible in the individual
+trees and do not affect pairing.
+
+The cost difference is candidate minus baseline. Both runs need a price on every
+agent, no unpriced steps and no unresolved references. A reported zero is valid.
+The viewer cannot verify that two reports describe the same task.
+
 ## Release check
 
 [Open the comparison](https://mekala27-45.github.io/trajectory/reliability/) and choose
