@@ -100,3 +100,118 @@ test("resizing keeps the selected node inside the scrollable map", async ({ page
   await expect(node).toBeInViewport({ ratio: 0.99 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+async function compare(page: Page, candidate: unknown) {
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Compare report" }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "candidate.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(candidate)),
+  });
+}
+
+test("comparison pairs unique paths across new IDs and reordered siblings", async ({ page }) => {
+  await page.goto("/agents/");
+  const child = { ...root, agent: "Worker", trajectory_id: "abc", reported_cost_usd: 0.07 };
+  const sibling = { ...root, agent: "Planner", trajectory_id: "def" };
+  const link = { step_id: 3, status: "embedded", trajectory_id: "abc" };
+  await openReport(page, {
+    ...root,
+    children: [child, sibling],
+    handoffs: [link, { ...link, step_id: 5 }],
+  });
+  await compare(page, {
+    ...root,
+    trajectory_id: "next",
+    children: [
+      sibling,
+      { ...child, trajectory_id: "xyz", error_steps: [4], reported_cost_usd: 0.09 },
+    ],
+    handoffs: [{ ...link, trajectory_id: "xyz" }],
+  });
+  const panel = page.getByRole("region", { name: "Run comparison" });
+  await expect(panel.getByText("+$0.02", { exact: true })).toBeVisible();
+  await expect(panel.getByText("New error")).toBeVisible();
+  await expect(panel.getByText("Handoffs 2 → 1")).toBeVisible();
+  await expect(panel.getByText(/Planner/)).toHaveCount(0);
+  await panel.getByRole("button", { name: "Baseline for Dispatcher / Worker" }).click();
+  await expect(page.getByText("Steps 3, 5")).toBeVisible();
+  await panel.getByRole("button", { name: "Candidate for Dispatcher / Worker" }).click();
+  await expect(page.getByText("Error at step 4")).toBeVisible();
+  await compare(page, { ...root, reported_cost_usd: -1 });
+  await expect(page.getByText(/Current map retained/)).toBeVisible();
+  await expect(panel.getByText("New error")).toBeVisible();
+  await panel.getByRole("button", { name: "Close comparison" }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByText("$0.07 reported")).toBeVisible();
+});
+
+test("duplicate names cannot produce a paired error and missing prices suppress the delta", async ({
+  page,
+}) => {
+  await page.goto("/agents/");
+  const worker = { ...root, agent: "Worker", trajectory_id: "one" };
+  await openReport(page, { ...root, children: [worker, { ...worker, trajectory_id: "two" }] });
+  await compare(page, {
+    ...root,
+    children: [{ ...worker, reported_error: true, missing_cost_steps: [3] }],
+  });
+  const panel = page.getByRole("region", { name: "Run comparison" });
+  await expect(panel.getByText("Unpaired").first()).toBeVisible();
+  await expect(panel.getByText("New error")).toHaveCount(0);
+  await expect(panel.getByText("Incomplete costs")).toBeVisible();
+});
+
+test("an embedded child alone is not a recorded handoff", async ({ page }) => {
+  await page.goto("/agents/");
+  const report = { ...root, children: [{ ...root, agent: "Planner", trajectory_id: "p" }] };
+  await openReport(page, report);
+  await compare(page, {
+    ...report,
+    handoffs: [
+      { step_id: 2, status: "embedded", trajectory_id: "p" },
+      { step_id: 4, status: "external", trajectory_id: "unknown" },
+    ],
+  });
+  const panel = page.getByRole("region", { name: "Run comparison" });
+  await expect(panel.getByText("Handoffs 0 → 1")).toBeVisible();
+  await expect(panel.getByText("External 0 → 1")).toBeVisible();
+  await expect(panel.getByText("Incomplete costs")).toBeVisible();
+});
+
+test("synthetic comparison fits mobile and can be dismissed", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/agents/");
+  await page.getByRole("button", { name: "Compare example" }).click();
+  const panel = page.getByRole("region", { name: "Run comparison" });
+  await expect(panel.getByText("Error cleared")).toBeVisible();
+  await expect(panel.getByText("Handoffs 2 → 1")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await panel.getByRole("button", { name: "Close comparison" }).click();
+  await expect(page.getByText("Error at step 3")).toBeVisible();
+});
+
+test("reordering identical costs does not create a negative zero or a change", async ({ page }) => {
+  await page.goto("/agents/");
+  const children = [0.1, 0.2, 0.3].map((price, i) => ({
+    ...root,
+    agent: "Task " + i,
+    trajectory_id: String(i),
+    reported_cost_usd: price,
+  }));
+  await openReport(page, { ...root, children });
+  await compare(page, { ...root, children: children.reverse() });
+  const panel = page.getByRole("region", { name: "Run comparison" });
+  await expect(panel.getByText("No changes in the compared fields.")).toBeVisible();
+  await expect(panel.locator("b")).toHaveText("$0.00");
+  await compare(page, {
+    ...root,
+    children: [...children.slice(1), { ...root, agent: "Other", trajectory_id: "extra" }],
+  });
+  await expect(panel.getByText("Added")).toBeVisible();
+  await expect(panel.getByText("Removed")).toBeVisible();
+  await expect(panel.locator("b")).toHaveText("-$0.30");
+});
