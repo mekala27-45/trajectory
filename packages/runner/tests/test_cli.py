@@ -418,6 +418,40 @@ class TestExportHarbor:
 
 
 class TestAtifCommands:
+    def test_agent_report_matches_the_inspect_export(self):
+        result = invoke("agent-report", str(REPO / "fixtures/interop/inspect-handoff.json"))
+        assert result.exit_code == 0, result.output
+        parent = json.loads(result.output)
+        [child] = parent["children"]
+        assert parent["ending"] == "handoff"
+        assert child["ending"] == "text"
+        assert parent["handoffs"] == [
+            {"step_id": 3, "trajectory_id": child["trajectory_id"], "status": "embedded"}
+        ]
+        assert parent["reported_cost_usd"] == 0.01
+        assert child["reported_cost_usd"] == 0.04
+
+    def test_agent_report_needs_no_task_or_reward(self, tmp_path):
+        path = tmp_path / "trace.json"
+        doc = {
+            "schema_version": "ATIF-v1.8",
+            "agent": {"name": "review", "version": "1"},
+            "steps": [{"step_id": 1, "source": "agent", "message": "Done."}],
+        }
+        path.write_text(json.dumps(doc))
+        result = invoke("agent-report", str(path))
+        assert result.exit_code == 0, result.output
+        report = json.loads(result.output)
+        assert report["ending"] == "text"
+        assert report["reported_cost_usd"] is None
+        assert report["missing_cost_steps"] == [1]
+
+        doc["subagent_trajectories"] = [None]
+        path.write_text(json.dumps(doc))
+        bad = invoke("agent-report", str(path))
+        assert bad.exit_code == 1
+        assert "trajectory_id" in bad.output
+
     def test_export_writes_one_trajectory_per_run(self, tmp_path: Path) -> None:
         out = tmp_path / "atif"
         result = invoke(

@@ -14,21 +14,33 @@ from inspect_ai.log import (
     write_atif,
     write_eval_log,
 )
-from inspect_ai.model import ChatMessageAssistant, ChatMessageUser, GenerateConfig, ModelOutput
+from inspect_ai.model import (
+    ChatMessageAssistant,
+    ChatMessageUser,
+    GenerateConfig,
+    ModelOutput,
+    ModelUsage,
+)
 
 from trajectory_core.atif import atif_to_run
+from trajectory_core.atif_report import agent_report
 from trajectory_core.models import FailureModeId
 from trajectory_core.testing import make_task
 
 
 def turn(prompt: str, reply: str, span: str | None = None) -> ModelEvent:
+    output = ModelOutput.from_message(ChatMessageAssistant(content=reply))
+    # Synthetic per-turn prices, with different rates for parent and child.
+    output.usage = ModelUsage(
+        input_tokens=12, output_tokens=4, total_tokens=16, total_cost=0.04 if span else 0.01
+    )
     return ModelEvent(
         model="mockllm/model",
         input=[ChatMessageUser(content=prompt)],
         tools=[],
         tool_choice="auto",
         config=GenerateConfig(),
-        output=ModelOutput.from_message(ChatMessageAssistant(content=reply)),
+        output=output,
         span_id=span,
     )
 
@@ -73,6 +85,16 @@ def main() -> None:
         assert dispatch["message"] == ""
         assert dispatch["llm_call_count"] == 0
         assert dispatch["observation"]["results"][0]["subagent_trajectory_ref"]
+        report = agent_report(doc)
+        [child] = report["children"]
+        assert report["ending"] == ("text" if close else "handoff")
+        assert report["reported_cost_usd"] == (0.02 if close else 0.01)
+        assert report["missing_cost_steps"] == []
+        assert child["trajectory_id"] == "review"
+        assert child["reported_cost_usd"] == 0.04
+        assert report["handoffs"] == [
+            {"step_id": dispatch["step_id"], "trajectory_id": "review", "status": "embedded"}
+        ]
         run = atif_to_run(doc, make_task(), reward=0.0)
         actions = [step.tool_name for step in run.steps]
         premature = any(hit.id == FailureModeId.PREMATURE_SUCCESS for hit in run.failure_modes)
