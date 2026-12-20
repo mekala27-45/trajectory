@@ -62,9 +62,9 @@ metrics its record can support. Three adaptations make the mapping honest:
 
 - Their tool names map to this harness's, so Claude Code's `Bash` and `Read` reach the
   command based metrics, and a `file_path` argument is read as `path`.
-- A closing text-only turn is read as the agent's `finish`. Those agents end by saying they
-  are done rather than by calling a tool, and that sentence is the claim F03 premature
-  success tests. A text turn followed by more tool calls is skipped as thinking aloud.
+- The last agent turn counts as `finish` only when it has nonblank text and no tool calls.
+  A terminal handoff, image or blank turn cannot turn an earlier plan into a completion
+  claim. This matters for F03, which flags a finish when verification fails.
 - The result carries an `atif:` model prefix and the local backend. The leaderboard sorts
   local-backend rows last and labels them, and these are meant to be read as another
   machine's trajectory, not a measurement this harness made. Nothing yet filters an `atif:`
@@ -75,6 +75,21 @@ record leaves the run unverified. A malformed record, including an invalid verif
 fingerprint, raises `AtifError`. Only older exports that omit the field can fall back
 to test counts. Both formats require integer counts with `0 <= passed <= total`.
 Even a 4/4 count can accompany a failed verifier exit.
+
+**Check a subagent handoff.** [Inspect AI's ATIF exporter](https://github.com/UKGovernmentBEIS/inspect_ai/pull/7301)
+can end the parent trace with an empty agent message pointing to a child trajectory.
+This optional check writes two synthetic Inspect logs, exports both as ATIF v1.8 and
+imports them with the same failing reward. It runs locally without model calls.
+
+```sh
+uv run --no-project --with ./packages/core \
+  --with 'inspect-ai @ https://github.com/UKGovernmentBEIS/inspect_ai/archive/fff36dca998ae802361c737d63c6b19d49884f13.tar.gz' \
+  python tests/interop/inspect_handoff.py
+```
+
+The handoff alone produces no finish or F03. When the parent adds “All done.”,
+the importer records one finish and flags F03. The check covers the parent trace
+only. It does not score the child or determine whether a sentence claims success.
 
 **Round trip.** A native export imports back without loss. On every committed record, the
 scripted matrix and the real model runs alike, the steps, the outcome, the failure modes,

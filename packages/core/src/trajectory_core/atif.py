@@ -515,7 +515,11 @@ def _closing_turn(steps: list[dict[str, Any]]) -> dict[str, Any] | None:
     for step in reversed(steps):
         if step.get("source") != "agent":
             continue
-        return None if step.get("tool_calls") else step
+        # Inspect can end on an empty dispatch to a subagent. Do not fall back
+        # to an earlier planning message when the final agent turn has no text.
+        if step.get("tool_calls") or not _text(step.get("message")).strip():
+            return None
+        return step
     return None
 
 
