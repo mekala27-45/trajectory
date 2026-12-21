@@ -28,6 +28,18 @@ function prepare(t) {
   return db;
 }
 
+test("archive fields survive review but a misspelled protection cannot be recorded", (t) => {
+  const db = prepare(t);
+  const policy = pin(getExperiment(db, "v1"), "one", "one", 50, 2, 0);
+  assert.throws(() => check(db, "v2", { ...policy, protectedTask: ["task0"] }, true),
+    /Unexpected policy field/);
+  assert.equal(snapshot(db).decisions.length, 0);
+  const report = check(db, "v2", policy, true);
+  assert.equal(report.passed, true);
+  assert.deepEqual(report.policy, policy);
+  assert.deepEqual(snapshot(db).decisions[0].policy, policy);
+});
+
 test("repeated rows must roll back the whole import, reordering is harmless", (t) => {
   const db = prepare(t);
   const before = snapshot(db);

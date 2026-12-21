@@ -114,8 +114,10 @@ Replacing a file clears the decision. Closing the panel clears the local files
 from the viewer. The page does not upload the files or persist them in browser storage.
 
 The viewer accepts up to 5 MiB per file, 500 trials, 12 candidates and 10,000
-summaries. It rejects unknown policy and trial fields so a misspelled setting
-cannot silently turn off a check. Use the CLI below for larger inputs.
+summaries. Use the CLI below for larger inputs. Both accept UTF-8 JSON with or
+without a leading byte order mark. Both reject unknown policy and trial fields
+so a misspelled setting cannot silently turn off a check. The CLI exits with
+code 2 and writes no report or replacement policy in that case.
 
 ### Keep the same hidden tests across releases
 
