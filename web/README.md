@@ -74,6 +74,12 @@ because some runs have no verification. A verifier can also reject a run even wh
 counts match. When two known positive totals differ on one trial, the pair is shown as
 unpaired, excluded from both rates and held for review.
 
+If a summary also carries a `verification` object, any nested `passed`,
+`tests_passed` and `tests_total` values must agree with the summary's `solved`
+and test counts. A digest alone is allowed. An explicit `verification: null`
+means an unsolved run with 0 of 0 tests and no digest. Conflicting evidence
+stops the CLI with exit code 2 before it writes a report or pins a policy.
+
 Select a column in the trial inspector or use the arrow keys. The top mark is the
 baseline and the bottom mark is the candidate. The inspector opens on an excluded
 trial first, then a lost solve if all trials pair. Check the verdicts and expand
