@@ -2,17 +2,21 @@
 import { readFileSync } from "node:fs";
 import { panelsFor, compare, compareMatrix, pinBaseline } from "../src/lib/reliability.ts";
 
+function readJson(path) {
+  return JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
+}
+
 function check([bundle, file, option, ...extra]) {
   if (!bundle || extra.length || (option !== undefined && option !== "--pin-verifiers"))
     throw new Error(
       "Usage: node --experimental-strip-types scripts/reliability.mjs runs.json [policy.json [--pin-verifiers]]",
     );
-  const runs = JSON.parse(readFileSync(bundle, "utf8"));
+  const runs = readJson(bundle);
   if (!file) {
     process.stdout.write(JSON.stringify(panelsFor(runs), null, 2) + "\n");
     return;
   }
-  const policy = JSON.parse(readFileSync(file, "utf8"));
+  const policy = readJson(file);
   const result = "candidates" in policy ? compareMatrix(runs, policy) : compare(runs, policy);
   if (option === "--pin-verifiers") {
     const reports = "reports" in result ? result.reports : [result];

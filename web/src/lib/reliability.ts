@@ -199,6 +199,22 @@ export function pinBaseline<T extends Policy | MatrixPolicy>(runs: Observation[]
   return { ...policy, trials };
 }
 
+// Reject typos in optional protections before either scoring or pinning a policy.
+const policyFields = new Set([
+  "suite",
+  "backend",
+  "scripted",
+  "trials",
+  "baseline",
+  "candidate",
+  "candidates",
+  "minSolvePercent",
+  "maxLosses",
+  "maxErrors",
+  "protectedTasks",
+]);
+const trialFields = new Set(["task", "seed", "verifier_sha256"]);
+
 // Validate and index once, even when every candidate is checked against one baseline.
 function prepare(runs: Observation[], policy: Policy | MatrixPolicy) {
   const { suite, backend, baseline, trials, minSolvePercent, maxLosses, maxErrors } = policy;
@@ -210,6 +226,11 @@ function prepare(runs: Observation[], policy: Policy | MatrixPolicy) {
   ) {
     throw new Error("Specify a non-empty trial list and integer limits in range.");
   }
+  if (
+    Object.keys(policy).some((key) => !policyFields.has(key)) ||
+    trials.some((trial) => Object.keys(trial).some((key) => !trialFields.has(key)))
+  )
+    throw new Error("Unexpected policy field. Check the exported policy and trial names.");
   const panel = panelsFor(runs).find(
     (p) => p.suite === suite && p.backend === backend && p.scripted === policy.scripted,
   );

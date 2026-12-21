@@ -35,27 +35,6 @@ export function replay(policyText: string, runText: string) {
     (Array.isArray(policy.candidates) && policy.candidates.length > 12)
   )
     throw new Error("Use the CLI for more than 500 trials, 12 candidates or 10,000 summaries.");
-  // Reject typos in optional fields that could otherwise remove a protection.
-  const fields = new Set([
-    "suite",
-    "backend",
-    "scripted",
-    "trials",
-    "baseline",
-    "candidate",
-    "candidates",
-    "minSolvePercent",
-    "maxLosses",
-    "maxErrors",
-    "protectedTasks",
-  ]);
-  if (
-    Object.keys(policy).some((key) => !fields.has(key)) ||
-    policy.trials.some((t: object) =>
-      Object.keys(t).some((key) => !["task", "seed", "verifier_sha256"].includes(key)),
-    )
-  )
-    throw new Error("Unexpected policy field. Check the exported policy and trial names.");
   // The shared scorer checks row types, contradictory evidence and the complete
   // roster. Only the projected fields from the report reach the display.
   const saved = policy as unknown as Policy | MatrixPolicy;

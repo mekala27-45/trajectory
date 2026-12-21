@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { test, expect } from "@playwright/test";
 import {
   compare,
@@ -55,17 +57,55 @@ test("file replay uses the pair and matrix scorers including original pins", () 
   expect(replay(JSON.stringify(policy), JSON.stringify(changed)).passed).toBe(false);
 });
 
-test("bad files, misspelled settings and excessive inputs are refused", () => {
+function cli(runs: string, policy: string, ...options: string[]) {
+  const bundle = test.info().outputPath("runs.json");
+  const file = test.info().outputPath("policy.json");
+  writeFileSync(bundle, runs);
+  writeFileSync(file, policy);
+  return spawnSync(
+    process.execPath,
+    ["--experimental-strip-types", "scripts/reliability.mjs", bundle, file, ...options],
+    { encoding: "utf8" },
+  );
+}
+
+test("a misspelled protection cannot produce a pass or a replacement policy", () => {
+  const { rows, policy, matrix } = fixture();
+  const runs = JSON.stringify(rows);
+  for (const saved of [policy, matrix]) {
+    for (const bad of [
+      { ...saved, protectedTask: ["test-order"] },
+      { ...saved, trials: [{ task: "test-order", seed: 1, verifier_sha: "2".repeat(64) }] },
+    ]) {
+      const input = JSON.stringify(bad);
+      expect(() => replay(input, runs)).toThrow("Unexpected policy field");
+      for (const options of [[], ["--pin-verifiers"]]) {
+        const result = cli(runs, input, ...options);
+        expect(result.status, result.stderr).toBe(2);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toContain("Unexpected policy field");
+      }
+    }
+  }
+});
+
+test("UTF-8 byte order marks give the same decision in the CLI and browser", () => {
+  const { rows, policy, matrix } = fixture();
+  const runs = "\uFEFF" + JSON.stringify(rows);
+  for (const saved of [policy, matrix]) {
+    const input = "\uFEFF" + JSON.stringify(saved);
+    const result = cli(runs, input);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual(replay(input, runs));
+  }
+});
+
+test("bad files and excessive inputs are refused", () => {
   const { rows, policy } = fixture();
   const runs = JSON.stringify(rows);
   expect(() => replay("{", runs)).toThrow("valid JSON");
   expect(() => replay(" ".repeat(limit + 1), runs)).toThrow("5 MiB");
   expect(() => replay(JSON.stringify(policy), "{}")).toThrow("run summaries");
-  for (const bad of [
-    { ...policy, protectedTask: ["test-order"] },
-    { ...policy, trials: [{ task: "test-order", seed: 1, verifier_sha: "2".repeat(64) }] },
-  ])
-    expect(() => replay(JSON.stringify(bad), runs)).toThrow("Unexpected policy field");
   expect(() =>
     replay(JSON.stringify({ ...policy, trials: Array(501).fill(policy.trials[0]) }), runs),
   ).toThrow("CLI");
