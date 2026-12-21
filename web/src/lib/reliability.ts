@@ -1,4 +1,4 @@
-import type { RunSummary } from "./types";
+import type { RunSummary, Verification } from "./types";
 
 // Keep this module free of runtime dependencies. The static app and the Node CLI
 // use the same decision, including the checks for incomplete input.
@@ -20,12 +20,27 @@ export type Observation = Pick<
   | "steps"
 >;
 
-// A full run nests the digest under verification. Summaries flatten it.
-type GradedRow = Observation & { verification?: Pick<Observation, "verifier_sha256"> | null };
+type GradedRow = Observation & { verification?: Partial<Verification> | null };
 
-function verifierIdentity(run: GradedRow) {
+// RunSummary.from_run copies the verifier verdict and counts. Check those
+// fields before flattening a hybrid row, even when the two digests match.
+function validateVerification(run: GradedRow) {
+  const grade = run.verification;
   const flat = run.verifier_sha256;
-  const nested = run.verification?.verifier_sha256;
+  if (grade === null) {
+    if (run.solved || run.tests_passed !== 0 || run.tests_total !== 0 || flat != null)
+      throw new Error("Missing verification conflicts with summary for run " + run.id + ".");
+  } else if (grade !== undefined) {
+    if (typeof grade !== "object" || Array.isArray(grade))
+      throw new Error("Invalid verification for run " + run.id + ".");
+    if (
+      (grade.passed !== undefined && grade.passed !== run.solved) ||
+      (grade.tests_passed !== undefined && grade.tests_passed !== run.tests_passed) ||
+      (grade.tests_total !== undefined && grade.tests_total !== run.tests_total)
+    )
+      throw new Error("Conflicting verification results for run " + run.id + ".");
+  }
+  const nested = grade?.verifier_sha256;
   if (flat != null && nested != null && flat !== nested)
     throw new Error("Conflicting verifier identities for run " + run.id + ".");
   const digest = flat ?? nested;
@@ -46,7 +61,7 @@ export function observation(run: GradedRow): Observation {
     solved: run.solved,
     tests_passed: run.tests_passed,
     tests_total: run.tests_total,
-    verifier_sha256: verifierIdentity(run),
+    verifier_sha256: validateVerification(run),
     status: run.status,
     premature_termination: run.premature_termination,
     failure_modes: run.failure_modes,
@@ -117,7 +132,7 @@ export function panelsFor(runs: Observation[]): Panel[] {
     ) {
       throw new Error("Invalid hidden test counts for run " + run.id + ".");
     }
-    verifierIdentity(run);
+    validateVerification(run);
     if (ids.has(run.id)) throw new Error("Duplicate run ID: " + run.id);
     ids.add(run.id);
     const group = JSON.stringify([run.suite, run.backend, scripted(run.model)]);
@@ -174,7 +189,7 @@ export function pinBaseline<T extends Policy | MatrixPolicy>(runs: Observation[]
       continue;
     const k = key(row.task_id, row.seed);
     // A duplicate is ambiguous even when the two digests agree.
-    digests.set(k, digests.has(k) ? null : (verifierIdentity(row) ?? null));
+    digests.set(k, digests.has(k) ? null : (validateVerification(row) ?? null));
   }
   const trials = policy.trials.map((trial) => {
     const digest = digests.get(key(trial.task, trial.seed));

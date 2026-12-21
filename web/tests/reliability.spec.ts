@@ -8,6 +8,7 @@ import {
   compareMatrix,
   defaultPolicy,
   matrixPolicy,
+  observation,
   panelsFor,
   pinBaseline,
   type Observation,
@@ -252,6 +253,56 @@ test("the CLI pins only complete, consistent evidence and never silently replace
     const missing = run([example("A", 0, true), example("B", 0, true)], "--pin-verifiers");
     expect(missing.status).toBe(2);
     expect(missing.stdout).toBe("");
+  }
+});
+
+test("nested grades must agree with the summary before flattening", () => {
+  const solved = example("B", 0, true);
+  const veto = { ...solved, solved: false };
+  const verification = { passed: false, tests_passed: 3, tests_total: 3 };
+  expect(observation({ ...veto, verification })).toEqual(veto);
+  const ungraded = { ...veto, tests_passed: 0, tests_total: 0 };
+  expect(observation({ ...ungraded, verification: null })).toEqual(ungraded);
+  for (const nested of [
+    verification,
+    { tests_passed: 0 },
+    { tests_total: 1 },
+    { passed: "true" },
+    { tests_total: "3" },
+    null,
+    [],
+    false,
+  ]) {
+    const row = { ...solved, verification: nested };
+    expect(() => panelsFor([row])).toThrow(/verification.*B-0/i);
+  }
+  expect(() => observation({ ...solved, verification })).toThrow(/verification.*B-0/i);
+});
+
+test("the CLI rejects conflicting grades before reporting or pinning", () => {
+  const digest = "a".repeat(64);
+  const a = { ...example("A", 0, true), verifier_sha256: digest };
+  const b = {
+    ...example("B", 0, true),
+    verification: { passed: false, tests_passed: 0, tests_total: 3, verifier_sha256: digest },
+  };
+  const panel = panelsFor([a, example("B", 0, true)])[0]!;
+  const policy = defaultPolicy(panel);
+  const file = test.info().outputPath("policy.json");
+  const bundle = test.info().outputPath("runs.json");
+  writeFileSync(bundle, JSON.stringify([a, b]));
+  for (const input of [policy, matrixPolicy(panel, policy)]) {
+    writeFileSync(file, JSON.stringify(input));
+    for (const args of [[], ["--pin-verifiers"]]) {
+      const result = spawnSync(
+        process.execPath,
+        ["--experimental-strip-types", "scripts/reliability.mjs", bundle, file, ...args],
+        { encoding: "utf8" },
+      );
+      expect(result.status, result.stderr).toBe(2);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toMatch(/verification.*B-0/i);
+    }
   }
 });
 
