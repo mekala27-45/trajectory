@@ -108,6 +108,58 @@ test("a panel cannot fill missing candidate trials from another model", (t) => {
   assert.equal(r.seedSensitivity, null);
 });
 
+test("trial identity survives reordered JSON, but repeated or changed trials do not", (t) => {
+  const db = prepare(t);
+  const policy = pin(getExperiment(db, "v1"), "one", "one", 50, 2, 0);
+  const trials = policy.trials.map(({ task, seed }) => ({ seed, task })).reverse();
+  const reordered = { ...policy, trials };
+  const expected = check(db, "v2", policy);
+  assert.deepEqual(check(db, "v2", reordered), { ...expected, policy: reordered });
+  for (const first of [trials[1], { ...trials[0], seed: 20 }, { ...trials[0], extra: true }]) {
+    assert.throws(() => check(db, "v2", { ...policy, trials: [first, ...trials.slice(1)] }, true));
+  }
+  // The candidate covers all pinned trials, but the reference does not contain the extra one.
+  register(db, "expanded", "test", [...b, { ...b[0], model: "two", id: "extra", seed: 20 }]);
+  assert.throws(() => check(db, "expanded", reordered, true), /Trial list changed/);
+  assert.deepEqual(snapshot(db).decisions, []);
+});
+
+test("a trial missing from both selected models records a hold, never another model's solve", (t) => {
+  const db = prepare(t);
+  for (const name of ["before", "after"]) {
+    register(db, name, "test", [a[0], { ...a[1], model: "two", solved: true, tests_passed: 3 }]);
+  }
+  const policy = pin(getExperiment(db, "before"), "one", "one");
+  const report = check(db, "after", policy, true);
+  assert.equal(report.passed, false);
+  assert.deepEqual(report.issues, ["Missing or repeated trials"]);
+  assert.deepEqual([report.count, report.first.solved, report.second.solved, report.sharedIds],
+                   [1, 1, 1, 1]);
+  assert.equal(report.seedSensitivity, null);
+  const missing = report.pairs[1];
+  assert.deepEqual([missing.task, missing.seed, missing.outcome], ["task0", 1, "unpaired"]);
+  assert.deepEqual([missing.baselineCount, missing.candidateCount], [0, 0]);
+  assert.equal(missing.baseline, undefined);
+  assert.equal(missing.candidate, undefined);
+  assert.equal(snapshot(db).decisions[0].passed, false);
+});
+
+test("disjoint scripted models retain the whole panel without inventing a paired solve", (t) => {
+  const db = prepare(t);
+  const runs = rows("trial", "stub:other", [[1, 1, 1]]);
+  runs[0].model = "stub:left";
+  runs[1].model = "stub:right";
+  register(db, "scripted", "test", runs);
+  const policy = pin(getExperiment(db, "scripted"), "stub:left", "stub:right", 0);
+  const report = check(db, "scripted", policy, true);
+  assert.equal(report.passed, false);
+  assert.equal(report.count, 0);
+  assert.deepEqual(report.pairs.map(p => [p.baselineCount, p.candidateCount]),
+                   [[1, 0], [0, 1], [0, 0]]);
+  assert.deepEqual([report.first.solved, report.second.solved], [0, 0]);
+  assert.ok(!JSON.stringify(report).includes("trial/0/2"));
+});
+
 test("namespaced run IDs, recorded error verdicts and blocked tasks remain explicit", (t) => {
   const db = prepare(t);
   const revised = a.map((row) => row.task_id === "task0" ? { ...row, status: "error" } : row);
