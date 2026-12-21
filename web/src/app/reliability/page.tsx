@@ -1,6 +1,7 @@
 import { getFailures, listRuns } from "@/lib/api";
 import { observation, panelsFor } from "@/lib/reliability";
 import { Reliability } from "./reliability";
+import { PolicyReplay } from "./policy-replay";
 
 export const metadata = {
   title: "Reliability",
@@ -24,6 +25,7 @@ export default async function ReliabilityPage() {
           the evidence behind each change.
         </p>
       </div>
+      <PolicyReplay />
       {panels.length ? (
         <Reliability panels={panels} runs={rows} taxonomy={failures.taxonomy} />
       ) : (
