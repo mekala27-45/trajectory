@@ -33,10 +33,17 @@ export function engine({ compare, panelsFor }) {
     const candidate = select(next, policy.candidate);
     if (base.name === next.name && policy.baseline === policy.candidate)
       throw new Error("Choose two different models or experiments");
+    // A version 1 archive pins a set of task/seed pairs, independent of JSON order.
+    if (!Array.isArray(policy.trials) || policy.trials.some((trial) =>
+      !trial || Object.keys(trial).some((field) => field !== "task" && field !== "seed")))
+      throw new Error("Expected a list of task and seed pairs.");
+    const key = (task, seed) => JSON.stringify([task, seed]);
+    const expected = new Set(policy.trials.map(({ task, seed }) => key(task, seed)));
     for (const [panel] of [panelsFor(base.rows), panelsFor(next.rows)]) {
       if (panel.suite !== policy.suite || panel.backend !== policy.backend ||
           panel.scripted !== policy.scripted) throw new Error("Panel mismatch");
-      if (JSON.stringify(panel.trials) !== JSON.stringify(policy.trials))
+      if (expected.size !== policy.trials.length || panel.trials.length !== expected.size ||
+          panel.trials.some(({ task, seed }) => !expected.has(key(task, seed))))
         throw new Error("Trial list changed. Review the evaluation before replacing the policy.");
     }
     // A model and even an ID can occur in both imports. Namespace each side
@@ -51,7 +58,16 @@ export function engine({ compare, panelsFor }) {
         return { ...row, id, model };
       });
     }
-    const result = compare([...tag(baseline, left), ...tag(candidate, right)],
+    // The scorer derives its panel from observed rows. For trials missing on both
+    // sides, keep one real run under a separate model so neither side gets credit.
+    const selected = [...tag(baseline, left), ...tag(candidate, right)];
+    for (const row of selected) expected.delete(key(row.task_id, row.seed));
+    const other = [];
+    for (const row of base.rows) {
+      if (!expected.size) break;
+      if (expected.delete(key(row.task_id, row.seed))) other.push(row);
+    }
+    const result = compare(selected.concat(tag(other, prefix + "other")),
       { ...release, baseline: left, candidate: right });
     const pairs = result.pairs.map((row) => {
       const a = original.get(row.baseline?.id);
