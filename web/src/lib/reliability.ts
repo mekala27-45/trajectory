@@ -59,7 +59,7 @@ export interface Panel {
   backend: string;
   scripted: boolean;
   models: string[];
-  trials: Array<{ task: string; seed: number }>;
+  trials: Array<{ task: string; seed: number; verifier_sha256?: string }>;
 }
 
 export interface Policy extends Omit<Panel, "models"> {
@@ -161,6 +161,29 @@ export function defaultPolicy(panel: Panel): Policy {
   };
 }
 
+// Use only the selected baseline as the reference. An unrelated candidate
+// with a different verifier must not weaken another candidate's policy.
+export function pinBaseline<T extends Policy | MatrixPolicy>(runs: Observation[], policy: T): T {
+  const digests = new Map<string, string | null>();
+  for (const row of runs) {
+    if (
+      row.suite !== policy.suite ||
+      row.backend !== policy.backend ||
+      row.model !== policy.baseline
+    )
+      continue;
+    const k = key(row.task_id, row.seed);
+    // A duplicate is ambiguous even when the two digests agree.
+    digests.set(k, digests.has(k) ? null : (verifierIdentity(row) ?? null));
+  }
+  const trials = policy.trials.map((trial) => {
+    const digest = digests.get(key(trial.task, trial.seed));
+    if (!digest || trial.verifier_sha256 !== undefined) return trial;
+    return { ...trial, verifier_sha256: digest };
+  });
+  return { ...policy, trials };
+}
+
 // Validate and index once, even when every candidate is checked against one baseline.
 function prepare(runs: Observation[], policy: Policy | MatrixPolicy) {
   const { suite, backend, baseline, trials, minSolvePercent, maxLosses, maxErrors } = policy;
@@ -179,7 +202,14 @@ function prepare(runs: Observation[], policy: Policy | MatrixPolicy) {
     throw new Error("Choose two different agents from one suite, backend and agent type.");
   }
   // A fresh intersection would hide a difficult trial dropped by both agents.
-  const expected = new Set(trials.map((t) => key(t.task, t.seed)));
+  const expected = new Map<string, string | undefined>();
+  for (const trial of trials) {
+    const digest = trial.verifier_sha256;
+    if (digest !== undefined && (typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest))) {
+      throw new Error("Invalid verifier identity in policy for " + trial.task + ".");
+    }
+    expected.set(key(trial.task, trial.seed), digest);
+  }
   if (
     expected.size !== trials.length ||
     expected.size !== panel.trials.length ||
@@ -209,7 +239,7 @@ function prepare(runs: Observation[], policy: Policy | MatrixPolicy) {
     rows.set(k, records);
     models.set(row.model, rows);
   }
-  return { panel, models, protectedTasks: new Set(protectedTasks) };
+  return { panel, models, expected, protectedTasks: new Set(protectedTasks) };
 }
 
 function verifierMatch(a?: Observation, b?: Observation) {
@@ -238,8 +268,19 @@ function score(index: ReturnType<typeof prepare>, policy: Policy) {
     const differentTotals =
       !!a && !!b && a.tests_total > 0 && b.tests_total > 0 && a.tests_total !== b.tests_total;
     const verifier = verifierMatch(a, b);
+    const pinned = index.expected.get(k);
+    const policyMismatch =
+      pinned !== undefined &&
+      !!a &&
+      !!b &&
+      (a.verifier_sha256 !== pinned || b.verifier_sha256 !== pinned);
     const outcome =
-      !a || !b || differentTotals || verifier === "different" || verifier === "one-sided"
+      !a ||
+      !b ||
+      differentTotals ||
+      policyMismatch ||
+      verifier === "different" ||
+      verifier === "one-sided"
         ? "unpaired"
         : a.solved
           ? b.solved
@@ -254,6 +295,7 @@ function score(index: ReturnType<typeof prepare>, policy: Policy) {
       outcome,
       differentTotals,
       verifier,
+      policyMismatch,
       baseline: a,
       candidate: b,
       baselineCount: left.length,
@@ -279,6 +321,7 @@ function score(index: ReturnType<typeof prepare>, policy: Policy) {
   const issues: string[] = [];
   if (pairs.some((p) => !p.baseline || !p.candidate)) issues.push("Missing or repeated trials");
   if (pairs.some((p) => p.differentTotals)) issues.push("Hidden test totals differ");
+  if (pairs.some((p) => p.policyMismatch)) issues.push("Verifier does not match saved policy");
   if (pairs.some((p) => p.verifier === "different")) issues.push("Verifier identities differ");
   if (pairs.some((p) => p.verifier === "one-sided"))
     issues.push("Verifier identity missing on one side");

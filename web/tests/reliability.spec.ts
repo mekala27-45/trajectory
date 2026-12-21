@@ -9,6 +9,7 @@ import {
   defaultPolicy,
   matrixPolicy,
   panelsFor,
+  pinBaseline,
   type Observation,
 } from "../src/lib/reliability";
 
@@ -174,6 +175,86 @@ test("legacy pairs remain visible but mixing known and unknown identities blocks
   }
 });
 
+test("a saved policy detects a shared verifier change or loss even with equal scores", () => {
+  const rows = [0, 1].flatMap((seed) =>
+    ["A", "B", "C"].map((model) => ({
+      ...example(model, seed, true),
+      verifier_sha256: (seed ? "b" : "a").repeat(64),
+    })),
+  );
+  const panel = panelsFor(rows)[0]!;
+  const original = defaultPolicy(panel);
+  const policy = pinBaseline(rows, original);
+  expect(original.trials[0]).not.toHaveProperty("verifier_sha256");
+  expect(compare(rows, policy).passed).toBe(true);
+  for (const digest of ["c".repeat(64), null]) {
+    const rerun = rows.map((r) => (r.seed ? r : { ...r, verifier_sha256: digest }));
+    expect(compare(rerun, original).passed).toBe(true);
+    const result = compareMatrix(rerun, matrixPolicy(panel, policy));
+    expect(result.passed).toBe(false);
+    for (const report of result.reports) {
+      expect(report.count).toBe(1);
+      expect(report.pairs[0]).toMatchObject({ outcome: "unpaired", policyMismatch: true });
+      expect(report.issues).toEqual(["Verifier does not match saved policy"]);
+      expect(report.seedSensitivity).toBeNull();
+    }
+    expect(pinBaseline(rerun, policy)).toEqual(policy);
+  }
+});
+
+test("pins follow the chosen baseline, task and seed independent of order", () => {
+  const a = { ...example("A", 0, true), verifier_sha256: "a".repeat(64) };
+  const b = { ...example("B", 0, true), verifier_sha256: "b".repeat(64) };
+  const rows = [a, b, { ...a, id: "copy", backend: "local" as const }];
+  const policy = defaultPolicy(panelsFor(rows).find((p) => p.backend === "docker")!);
+  expect(pinBaseline(rows, policy).trials[0]!.verifier_sha256).toBe(a.verifier_sha256);
+  const swapped = pinBaseline(rows, { ...policy, baseline: "B", candidate: "A" });
+  expect(swapped.trials[0]!.verifier_sha256).toBe(b.verifier_sha256);
+  const repeated = pinBaseline([...rows, { ...a, id: "retry" }], policy);
+  expect(repeated.trials[0]).not.toHaveProperty("verifier_sha256");
+  for (const invalid of ["", "x".repeat(64), null, 0, [a.verifier_sha256]]) {
+    const trials = [{ task: "task", seed: 0, verifier_sha256: invalid as string }];
+    expect(() => compare(rows, { ...policy, trials })).toThrow(/verifier identity in policy/);
+  }
+});
+
+test("the CLI pins only complete, consistent evidence and never silently replaces a pin", () => {
+  const a = { ...example("A", 0, true), verification: { verifier_sha256: "a".repeat(64) } };
+  const b = { ...example("B", 0, true), verifier_sha256: a.verification.verifier_sha256 };
+  const panel = panelsFor([a, b])[0]!;
+  const file = test.info().outputPath("policy.json");
+  const bundle = test.info().outputPath("runs.json");
+  const run = (rows: Observation[], ...args: string[]) => {
+    writeFileSync(bundle, JSON.stringify(rows));
+    return spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", "scripts/reliability.mjs", bundle, file, ...args],
+      { encoding: "utf8" },
+    );
+  };
+  const draft = defaultPolicy(panel);
+  for (const input of [draft, matrixPolicy(panel, draft)]) {
+    writeFileSync(file, JSON.stringify(input));
+    const result = run([a, b], "--pin-verifiers");
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual(pinBaseline([a, b], input));
+    writeFileSync(file, result.stdout);
+    expect(run([a, b]).status).toBe(0);
+    const changed = [a, b].map((r) => ({
+      ...example(r.model, 0, true),
+      verifier_sha256: "b".repeat(64),
+    }));
+    expect(run(changed).status).toBe(1);
+    const invalid = run(changed, "--pin-verifiers");
+    expect(invalid.status).toBe(2);
+    expect(invalid.stdout).toBe("");
+    writeFileSync(file, JSON.stringify(input));
+    const missing = run([example("A", 0, true), example("B", 0, true)], "--pin-verifiers");
+    expect(missing.status).toBe(2);
+    expect(missing.stdout).toBe("");
+  }
+});
+
 test("the CLI preserves nested verifier identities and rejects conflicts", () => {
   const info = test.info();
   const a = { ...example("A", 0, true), verifier_sha256: "a".repeat(64) };
@@ -308,7 +389,7 @@ test("a policy downloaded from the real comparison runs in CI", async ({ page },
   test.skip(!panel, "Need a comparable panel.");
   const initial = defaultPolicy(panel!);
   const switched = { ...initial, baseline: initial.candidate, candidate: initial.baseline };
-  const expected = compare(rows, switched);
+  const expected = compare(rows, pinBaseline(rows, switched));
   const cli = ["--experimental-strip-types", "scripts/reliability.mjs", bundle];
   const listed = JSON.parse(execFileSync(process.execPath, cli, { encoding: "utf8" }));
   expect(listed).toContainEqual(panel);
@@ -344,12 +425,14 @@ test("a policy downloaded from the real comparison runs in CI", async ({ page },
   await expect(evidence).toHaveCount(rowsWithRuns.length);
 });
 
-test("matrix selection, protected tasks and downloads agree with the CLI", async ({ page }, info) => {
+test("matrix selection, protected tasks and downloads agree with the CLI", async ({
+  page,
+}, info) => {
   const bundle = path.resolve("public/data/runs.json");
   const rows: Observation[] = JSON.parse(readFileSync(bundle, "utf8"));
   const panel = panelsFor(rows).find((p) => p.models.length > 1);
   test.skip(!panel, "Need a comparable panel.");
-  const draft = matrixPolicy(panel!, defaultPolicy(panel!));
+  const draft = matrixPolicy(panel!, pinBaseline(rows, defaultPolicy(panel!)));
   const name = draft.candidates.at(-1)!;
   const task = draft.trials[0]!.task;
   await page.setViewportSize({ width: 390, height: 844 });
@@ -411,7 +494,9 @@ test("trial inspector follows keyboard selection without changing the release po
   await expect(inspector.getByRole("heading")).toHaveText(second.task + " · Seed " + second.seed);
   if (second.verifier === "unknown")
     await expect(inspector.getByText(/Neither run recorded a verifier/)).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "Baseline" })).toHaveValue(report.policy.baseline);
+  await expect(page.getByRole("combobox", { name: "Baseline" })).toHaveValue(
+    report.policy.baseline,
+  );
   await page.setViewportSize({ width: 375, height: 800 });
   await trials.last().check();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(376);

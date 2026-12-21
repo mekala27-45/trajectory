@@ -9,6 +9,7 @@ import {
   matrixPolicy,
   type Matrix,
   defaultPolicy,
+  pinBaseline,
   type Panel,
   type Policy,
   type Observation,
@@ -48,7 +49,9 @@ export function Reliability({
   taxonomy: FailureModeSpec[];
 }) {
   const [index, setIndex] = useState(0);
-  const [policy, setPolicy] = useState(() => defaultPolicy(panels[0]!));
+  const [selection, setPolicy] = useState(() => defaultPolicy(panels[0]!));
+  const policy = pinBaseline(runs, selection);
+  const pinned = policy.trials.filter((trial) => trial.verifier_sha256).length;
   const [filter, setFilter] = useState("All");
   const panel = panels[index]!;
   const matrix = compareMatrix(runs, matrixPolicy(panel, policy));
@@ -61,7 +64,7 @@ export function Reliability({
     ["maxErrors", "Allowed errors", pairs.length],
   ] as const;
   function update(change: Partial<Policy>) {
-    setPolicy({ ...policy, ...change });
+    setPolicy({ ...selection, ...change });
     setFilter("All");
   }
   const ordered = Object.keys(outcomes).flatMap((kind) => pairs.filter((p) => p.outcome === kind));
@@ -231,12 +234,23 @@ export function Reliability({
                   min={0}
                   max={max}
                   step={1}
-                  onChange={(e) => setPolicy({ ...policy, [field]: Number(e.currentTarget.value) })}
+                  onChange={(e) =>
+                    setPolicy({ ...selection, [field]: Number(e.currentTarget.value) })
+                  }
                 />
               </div>
             ))}
           </div>
-          <div className="mt-5 flex flex-wrap gap-2">
+          <p className="mt-5 border-t pt-3 text-sm text-muted">
+            <span className="font-mono text-fg">
+              {pinned} of {policy.trials.length}
+            </span>{" "}
+            trials have a pinned verifier.{" "}
+            {pinned < policy.trials.length
+              ? "The other trials cannot detect a shared change to the hidden tests."
+              : "Both agents must use the same hidden tests as this baseline."}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
               className={buttonStyle + " border-accent-line bg-accent-bg"}
@@ -261,7 +275,10 @@ export function Reliability({
         protect={(tasks) => update({ protectedTasks: tasks })}
       />
 
-      <SeedReview key={JSON.stringify([index, policy.baseline, policy.candidate])} report={report} />
+      <SeedReview
+        key={JSON.stringify([index, policy.baseline, policy.candidate])}
+        report={report}
+      />
       <details className="rounded-lg border p-4 text-sm">
         <summary className="cursor-pointer font-medium">
           How to interpret this check and run it in CI
@@ -271,8 +288,9 @@ export function Reliability({
             Each trial is a task and seed. The policy pins every observed trial in this panel. Both
             agents need exactly one run per trial. Missing or duplicate runs, different positive
             test totals and mismatched verifier identities block the check and stay out of both
-            rates. Two unknown identities keep the historical count check. A missing identity on
-            just one side puts the trial on hold.
+            rates. Exports save the verifier for each unique baseline run when available. A later
+            run with a changed or missing verifier fails that check, even if both agents agree.
+            Without a pin, two unknown identities keep the historical count check.
           </p>
           <p>
             These are pooled counts. The leaderboard averages rates across seeds. A loss means the
@@ -487,7 +505,9 @@ function ReleaseMatrix({
                 {report.passed ? "Pass" : "Hold"}
               </span>
               {report.issues.length > 0 && (
-                <span className="text-xs text-muted lg:col-span-3">{report.issues.join(" · ")}</span>
+                <span className="text-xs text-muted lg:col-span-3">
+                  {report.issues.join(" · ")}
+                </span>
               )}
             </button>
           );
@@ -526,18 +546,10 @@ function ReleaseMatrix({
         </div>
       </details>
       <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          className={buttonStyle}
-          onClick={() => save("matrix-policy", policy)}
-        >
+        <button type="button" className={buttonStyle} onClick={() => save("matrix-policy", policy)}>
           Export matrix policy
         </button>
-        <button
-          type="button"
-          className={buttonStyle}
-          onClick={() => save("matrix-report", matrix)}
-        >
+        <button type="button" className={buttonStyle} onClick={() => save("matrix-report", matrix)}>
           Export matrix report
         </button>
       </div>

@@ -92,6 +92,33 @@ the verifier are rejected. The random canary and agent workspace are excluded.
 Matching digests do not establish that the image, harness or runtime was identical.
 API deployments need migration `d310fbca2189` before ingesting new runs.
 
+### Keep the same hidden tests across releases
+
+Suppose both agents pass three tests. Someone replaces an assertion, then reruns
+both agents. The two new runs agree with each other, but they used different tests
+from the ones you reviewed. A saved policy can now detect that change.
+
+The browser saves `verifier_sha256` for each task and seed with a unique baseline
+run and a recorded verifier. The release check shows how many trials have a pin.
+Changing the baseline updates that count and the pins in both exports. On replay,
+both agents must match the saved value. A changed or missing identity marks the
+pair as `policyMismatch`, excludes it from both rates and holds the release.
+Unpinned trials and old policies retain the original pairwise check.
+
+To add pins to an existing pair or matrix policy, use a reviewed reference bundle.
+Write to a different file so you can inspect the changes before adopting them.
+
+```sh
+node --experimental-strip-types web/scripts/reliability.mjs reference.json policy.json --pin-verifiers > pinned.json
+node --experimental-strip-types web/scripts/reliability.mjs runs.json pinned.json > report.json
+```
+
+The first command requires a complete set of paired trials with matching, known
+verifiers for every selected agent. It refuses to replace an existing pin. It
+returns 0 for a successful export and 2 for invalid or insufficient evidence.
+The second command evaluates the actual release limits. A pin records the tests
+used by the reference run. It cannot establish that the reference was trustworthy.
+
 ### Compare a release across agents
 
 Select a baseline and set the limits once. The release matrix scores every other agent
