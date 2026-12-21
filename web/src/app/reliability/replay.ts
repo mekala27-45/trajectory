@@ -66,7 +66,7 @@ export function replay(policyText: string, runText: string) {
 export type Replay = ReturnType<typeof replay>;
 export type Example = "original" | "changed" | "missing";
 
-export function example(mode: Example): Replay {
+export function example(mode: Example) {
   const original = "a".repeat(64);
   const current = mode === "original" ? original : mode === "missing" ? null : "b".repeat(64);
   const policy: Policy = {
