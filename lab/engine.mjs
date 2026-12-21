@@ -23,9 +23,11 @@ export function engine({ compare, panelsFor }) {
 
   function review(base, next, policy) {
     if (!base || !next) throw new Error("Unknown experiment");
-    if (policy.version !== 1 || policy.reference !== base.name || policy.referenceDigest !== base.digest)
+    // Validate the archive binding here. Pass only the release policy to the scorer.
+    const { version, reference, referenceDigest, contract, ...release } = policy;
+    if (version !== 1 || reference !== base.name || referenceDigest !== base.digest)
       throw new Error("Baseline differs from the pinned import");
-    if (base.contract !== next.contract || base.contract !== policy.contract)
+    if (base.contract !== next.contract || base.contract !== contract)
       throw new Error("Evaluation contracts differ");
     const baseline = select(base, policy.baseline);
     const candidate = select(next, policy.candidate);
@@ -50,7 +52,7 @@ export function engine({ compare, panelsFor }) {
       });
     }
     const result = compare([...tag(baseline, left), ...tag(candidate, right)],
-      { ...policy, baseline: left, candidate: right });
+      { ...release, baseline: left, candidate: right });
     const pairs = result.pairs.map((row) => {
       const a = original.get(row.baseline?.id);
       const b = original.get(row.candidate?.id);
