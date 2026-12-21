@@ -98,6 +98,25 @@ the verifier are rejected. The random canary and agent workspace are excluded.
 Matching digests do not establish that the image, harness or runtime was identical.
 API deployments need migration `d310fbca2189` before ingesting new runs.
 
+### Replay a saved policy in the browser
+
+Open **Replay a saved policy** on the Reliability page. In the synthetic example,
+both agents pass three tests on each task. Choose **Change both verifiers** to
+change which tests ran on one task. Expand the mismatch to compare the saved
+identity with the two current ones. **Original tests** restores a passing decision.
+These examples are separate from the historical runs in the public dashboard.
+
+Choose **Use my files**, select an exported pair or matrix policy and the new
+`runs.json`, then choose **Check policy**. The browser uses the CLI scorer and
+retains the saved limits and pins. It lists excluded trials, lost solves and
+candidate errors under each agent. A matrix passes only if every candidate passes.
+Replacing a file clears the decision. Closing the panel clears the local files
+from the viewer. The page does not upload the files or persist them in browser storage.
+
+The viewer accepts up to 5 MiB per file, 500 trials, 12 candidates and 10,000
+summaries. It rejects unknown policy and trial fields so a misspelled setting
+cannot silently turn off a check. Use the CLI below for larger inputs.
+
 ### Keep the same hidden tests across releases
 
 Suppose both agents pass three tests. Someone replaces an assertion, then reruns
