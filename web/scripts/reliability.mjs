@@ -1,11 +1,11 @@
 // Node 22.6+ can load this same TypeScript module with --experimental-strip-types.
 import { readFileSync } from "node:fs";
-import { panelsFor, compare, compareMatrix } from "../src/lib/reliability.ts";
+import { panelsFor, compare, compareMatrix, pinBaseline } from "../src/lib/reliability.ts";
 
-function check([bundle, file, ...extra]) {
-  if (!bundle || extra.length)
+function check([bundle, file, option, ...extra]) {
+  if (!bundle || extra.length || (option !== undefined && option !== "--pin-verifiers"))
     throw new Error(
-      "Usage: node --experimental-strip-types scripts/reliability.mjs runs.json [policy.json]",
+      "Usage: node --experimental-strip-types scripts/reliability.mjs runs.json [policy.json [--pin-verifiers]]",
     );
   const runs = JSON.parse(readFileSync(bundle, "utf8"));
   if (!file) {
@@ -14,6 +14,15 @@ function check([bundle, file, ...extra]) {
   }
   const policy = JSON.parse(readFileSync(file, "utf8"));
   const result = "candidates" in policy ? compareMatrix(runs, policy) : compare(runs, policy);
+  if (option === "--pin-verifiers") {
+    const reports = "reports" in result ? result.reports : [result];
+    if (
+      reports.some((r) => r.pairs.some((p) => p.outcome === "unpaired" || p.verifier !== "matched"))
+    )
+      throw new Error("Pinning requires complete paired trials with matching verifier identities.");
+    process.stdout.write(JSON.stringify(pinBaseline(runs, policy), null, 2) + "\n");
+    return;
+  }
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
   process.exitCode = result.passed ? 0 : 1;
 }
