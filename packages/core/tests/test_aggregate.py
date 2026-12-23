@@ -92,7 +92,7 @@ class TestSeedVariance:
         """Two tasks, three seeds. Seed 0 solves both, seed 1 solves one, seed 2 solves none.
 
         Per seed suite means: 1.0, 0.5, 0.0. Mean 0.5, population stdev 0.4082.
-        Averaging over all nine runs at once would mix task variance into the number, which
+        Averaging over all six runs at once would mix task variance into the number, which
         is exactly what makes a published standard deviation meaningless.
         """
         runs = []
@@ -107,6 +107,26 @@ class TestSeedVariance:
         assert result.mean == pytest.approx(0.5)
         assert result.stdev == pytest.approx(0.40824, abs=1e-4)
         assert result.n == 3
+
+    def test_repeated_success_does_not_change_task_weight_or_hide_cost(self):
+        runs = [
+            scored_run(model="m", seed=seed, task_id=task, solved=task == "a", cost=0.1)
+            for seed, task in [(0, "a"), (0, "b"), (1, "a"), (1, "b"), (0, "a")]
+        ]
+        row = leaderboard_row("m", "core-12", runs)
+        assert row.solve_rate == stat([0.5, 0.5])
+        assert (row.runs, row.tasks, row.seeds) == (5, 2, 2)
+        assert row.total_cost_usd == pytest.approx(0.5)
+
+    def test_mixed_retries_are_averaged_before_the_suite_mean(self):
+        runs = [
+            scored_run(model="m", seed=0, task_id="a", solved=True),
+            scored_run(model="m", seed=0, task_id="b", solved=False),
+            scored_run(model="m", seed=0, task_id="a", solved=False),
+        ]
+        for order in (runs, runs[::-1]):
+            assert seed_variance(order, "solved") == stat([0.25])
+            assert seed_variance(order, "step_efficiency") == stat([1.0])
 
     def test_undefined_metrics_are_excluded_rather_than_zeroed(self):
         """Step efficiency is null on failures. Counting those as 0 would reward quitting."""

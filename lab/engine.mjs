@@ -74,9 +74,13 @@ export function engine({ compare, panelsFor }) {
       const b = original.get(row.candidate?.id);
       return { ...row, baseline: a, candidate: b, sameId: Boolean(a && b && a.id === b.id) };
     });
+    // Keep the historical ID count for auditing. A reused ID alone cannot
+    // make incompatible test counts or verifiers a comparable pair.
+    const shared = pairs.filter((p) => p.sameId);
     return {
       ...result, policy, pairs, experiment: next.name, digest: next.digest,
-      sharedIds: pairs.filter((p) => p.sameId).length,
+      sharedIds: shared.length,
+      pairedSharedIds: shared.filter((p) => p.outcome !== "unpaired").length,
     };
   }
   return { pin, review };

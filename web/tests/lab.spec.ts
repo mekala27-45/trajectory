@@ -88,6 +88,45 @@ test("the portable lab works offline across archived experiments", async ({ page
   expect(network).toEqual([]);
 });
 
+test("an incompatible run ID stays visible outside the paired counts", async ({ page }, info) => {
+  const db = info.outputPath("reuse.db");
+  const file = info.outputPath("reuse.html");
+  for (const name of ["before", "after"]) {
+    const input = info.outputPath(name + ".json");
+    const row = {
+      id: "same-run",
+      model: "agent",
+      suite: "tiny",
+      backend: "docker",
+      task_id: "one",
+      seed: 0,
+      solved: true,
+      tests_passed: 3,
+      tests_total: 3,
+      steps: 2,
+      status: "completed",
+      premature_termination: false,
+      failure_modes: [],
+      verifier_sha256: name === "before" ? "a".repeat(64) : "b".repeat(64),
+    };
+    writeFileSync(input, JSON.stringify([row]));
+    node("lab/cli.mjs", db, "import", name, "demo", input);
+  }
+  node("lab/cli.mjs", db, "export", file);
+  await page.goto(pathToFileURL(file).href);
+  await expect(page.locator("#status")).toHaveText("Hold");
+  await expect(page.locator("#reuse")).toHaveText(
+    "0 paired · 0 same IDs · 0 different IDs · 1 ID reused outside paired trials",
+  );
+  await expect(page.locator("#detail")).toContainText("Verifier identities differ");
+  await page.locator("#filter").selectOption("changed");
+  await expect(page.locator("#trials tr")).toHaveCount(0);
+  await page.locator("#filter").selectOption("unpaired");
+  await expect(page.locator("#trials tr")).toHaveCount(1);
+  await page.getByRole("button", { name: "Seed sensitivity" }).click();
+  await expect(page.locator("#coverage")).toContainText("verifier identities");
+});
+
 test("a real panel exports the same recorded counts as the CLI", async ({ page }, info) => {
   const db = info.outputPath("real.db");
   const file = info.outputPath("real.html");
