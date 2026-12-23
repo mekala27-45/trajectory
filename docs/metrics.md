@@ -125,6 +125,11 @@ A rejected tool call still uses one of the two steps. It cannot earn recovery cr
 close the window. For example, after a failed command, a rejected `finish` followed by
 a file read counts as recovery. Two rejected calls put a later read outside the window.
 
+The [published model panel](../MODEL-RESULTS.md) keeps its original scores. New runs,
+explicit rescoring and ATIF imports apply the rejected-call rule. In the recorded
+`cli-implement-01` run `01a170ec-49e8-70b8-8274-74cce531f2ba`, both failed commands were
+followed by two rejected calls. The panel recorded 2/2 recoveries. Rescoring gives 0/2.
+
 Null when nothing failed, because a rate over zero failures is not a measurement, and
 folding it in as either 0 or 1 distorts the aggregate.
 
