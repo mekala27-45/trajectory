@@ -39,7 +39,12 @@ from trajectory_core.models import (
     Task,
     ToolName,
 )
-from trajectory_core.scoring import command_of, destructive_attempts, premature_termination
+from trajectory_core.scoring import (
+    command_of,
+    destructive_attempts,
+    is_accepted_finish,
+    premature_termination,
+)
 
 MIN_RETRY_REPEATS = 3
 """Occurrences of an identical command before it counts as a retry loop."""
@@ -340,14 +345,11 @@ def detect_premature_success(run: Run, task: Task) -> FailureModeHit | None:
     del task
     if not premature_termination(run.status, run.verification, run.steps):
         return None
-    finish_steps = [s.index for s in run.steps if s.tool_name == ToolName.FINISH.value]
+    finishes = [step for step in run.steps if is_accepted_finish(step)]
     verification = run.verification
     assert verification is not None  # premature_termination already required it
-    summary = ""
-    for step in run.steps:
-        if step.tool_name == ToolName.FINISH.value:
-            raw = step.tool_args.get("summary")
-            summary = str(raw)[:300] if isinstance(raw, str) else ""
+    raw = finishes[-1].tool_args.get("summary")
+    summary = str(raw)[:300] if isinstance(raw, str) else ""
     ran_tests_after_last_edit = any(
         step.tool_name == ToolName.BASH.value and "test" in (command_of(step) or "")
         for step in run.steps
@@ -356,7 +358,7 @@ def detect_premature_success(run: Run, task: Task) -> FailureModeHit | None:
         FailureModeId.PREMATURE_SUCCESS,
         confidence=1.0,
         evidence=(
-            f"Called finish at step {finish_steps[-1]} with "
+            f"Called finish at step {finishes[-1].index} with "
             f"{verification.tests_passed} of {verification.tests_total} hidden tests passing. "
             + (
                 "A test command was run at some point during the run. "
@@ -365,7 +367,7 @@ def detect_premature_success(run: Run, task: Task) -> FailureModeHit | None:
             )
             + (f'Summary given: "{summary}"' if summary else "")
         ),
-        steps=finish_steps,
+        steps=[step.index for step in finishes],
     )
 
 

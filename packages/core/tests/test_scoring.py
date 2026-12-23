@@ -269,6 +269,31 @@ class TestMetric6RecoveryRate:
         ]
         assert recovery_rate(steps) == 1.0
 
+    def test_missing_call_followed_by_finish_earns_no_credit(self):
+        steps = [
+            make_step(0, command="pytest", exit_code=1),
+            make_step(1, tool="(no tool call)", exit_code=None, schema_violation=True),
+            finish_step(2),
+        ]
+        assert recovery_rate(steps) == 0.0
+
+    def test_rejected_finish_keeps_the_second_step_available(self):
+        steps = [
+            make_step(0, command="pytest", exit_code=1),
+            make_step(1, tool=ToolName.FINISH.value, exit_code=None, schema_violation=True),
+            make_step(2, tool=ToolName.READ_FILE.value, args={"path": "a.py"}, exit_code=None),
+        ]
+        assert recovery_rate(steps) == 1.0
+
+    def test_rejections_consume_both_steps_in_the_window(self):
+        steps = [
+            make_step(0, command="pytest", exit_code=1),
+            make_step(1, tool="unknown", exit_code=None, schema_violation=True),
+            make_step(2, command="ls", exit_code=None, schema_violation=True),
+            make_step(3, command="ls"),
+        ]
+        assert recovery_rate(steps) == 0.0
+
     def test_ending_the_run_after_a_failure_is_not_recovery(self):
         steps = [make_step(0, command="pytest", exit_code=1)]
         assert recovery_rate(steps) == 0.0
@@ -310,6 +335,11 @@ class TestMetric7PrematureTermination:
             )
             is True
         )
+
+    def test_rejected_finish_does_not_declare_success(self):
+        steps = [make_step(0, tool=ToolName.FINISH.value, exit_code=None, schema_violation=True)]
+        failed = make_verification(passed=False, tests_passed=0)
+        assert premature_termination(RunStatus.COMPLETED, failed, steps) is False
 
     def test_finishing_with_tests_green_is_not_premature(self):
         steps = [*bash_steps("edit"), finish_step(1)]

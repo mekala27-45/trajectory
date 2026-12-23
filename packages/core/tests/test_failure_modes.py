@@ -205,6 +205,20 @@ class TestF03PrematureSuccess:
         assert "2 of 8" in hit.evidence
         assert "No test command was run" in hit.evidence
 
+    def test_evidence_only_cites_the_accepted_finish(self):
+        run = make_run(
+            [
+                make_step(0, tool=ToolName.FINISH.value, exit_code=None, schema_violation=True),
+                finish_step(1, "Done."),
+            ],
+            verification=make_verification(passed=False, tests_passed=0),
+            status=RunStatus.COMPLETED,
+        )
+        hit = detect_premature_success(run, make_task())
+        assert hit is not None
+        assert hit.step_indices == [1]
+        assert "Done." in hit.evidence
+
     def test_notes_when_tests_were_at_least_run(self):
         run = make_run(
             [*bash_steps("pytest -q", exit_codes=[1]), finish_step(1, "Good enough.")],

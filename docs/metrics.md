@@ -121,6 +121,10 @@ trajectory stopping. A `finish` straight after a failed test run is walking away
 failure, so the window closes there. Until 25 October 2026 the code counted that `finish`
 as a recovery; a review caught it, and the published figures were rescored.
 
+A rejected tool call still uses one of the two steps. It cannot earn recovery credit or
+close the window. For example, after a failed command, a rejected `finish` followed by
+a file read counts as recovery. Two rejected calls put a later read outside the window.
+
 Null when nothing failed, because a rate over zero failures is not a measurement, and
 folding it in as either 0 or 1 distorts the aggregate.
 
@@ -131,7 +135,7 @@ steps 1 and 2 can both see `different` and did. 2/3 = 0.667.
 ## 7. premature_termination
 
 ```
-premature_termination = status is completed AND finish was called AND verification fails
+premature_termination = status is completed AND finish was accepted AND verification fails
 ```
 
 The failure a pass rate is least equipped to see. From the outside the run looks clean: no
