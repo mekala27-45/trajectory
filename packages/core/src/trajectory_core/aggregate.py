@@ -62,15 +62,18 @@ def seed_variance(runs: Sequence[Run], metric: str) -> MetricStat:
     Returns:
         Mean and standard deviation across seeds.
     """
-    by_seed: dict[int, list[float]] = defaultdict(list)
+    by_seed: dict[int, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
     for run in runs:
         if run.score is None:
             continue
         value = getattr(run.score, metric, None)
         if value is None:
             continue
-        by_seed[run.config.seed].append(float(value))
-    per_seed = [statistics.fmean(values) for values in by_seed.values() if values]
+        by_seed[run.config.seed][run.task_id].append(float(value))
+    per_seed = [
+        statistics.fmean(statistics.fmean(values) for values in tasks.values())
+        for tasks in by_seed.values()
+    ]
     return stat(per_seed)
 
 

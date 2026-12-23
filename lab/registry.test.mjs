@@ -160,6 +160,28 @@ test("disjoint scripted models retain the whole panel without inventing a paired
   assert.ok(!JSON.stringify(report).includes("trial/0/2"));
 });
 
+test("shared IDs distinguish paired runs from incompatible evidence", (t) => {
+  const db = prepare(t);
+  const policy = pin(getExperiment(db, "v1"), "one", "one", 0, 4, 4);
+  const retry = structuredClone(a);
+  retry[0].tests_passed = retry[0].tests_total = 4;
+  retry[1].verifier_sha256 = "a".repeat(64);
+  retry[2].id = "new";
+  register(db, "mixed", "test", retry);
+  const report = check(db, "mixed", policy, true);
+  assert.equal(report.passed, false);
+  assert.deepEqual(report.pairs.map(p => p.sameId), [true, true, false, true]);
+  for (const r of [report, snapshot(db).decisions[0]]) {
+    assert.deepEqual([r.count, r.sharedIds, r.pairedSharedIds], [2, 3, 1]);
+  }
+
+  register(db, "incompatible", "test", a.map(row => ({ ...row, tests_total: 4, solved: false })));
+  const none = check(db, "incompatible", policy, true);
+  assert.deepEqual([none.count, none.sharedIds, none.pairedSharedIds], [0, 4, 0]);
+  assert.equal(none.seedSensitivity, null);
+  assert.equal(none.passed, false);
+});
+
 test("namespaced run IDs, recorded error verdicts and blocked tasks remain explicit", (t) => {
   const db = prepare(t);
   const revised = a.map((row) => row.task_id === "task0" ? { ...row, status: "error" } : row);

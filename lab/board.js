@@ -80,6 +80,9 @@ function choose(a, left, b, right, protectedTasks = []) {
 function detail(pair) {
   const pane = ui("detail");
   pane.replaceChildren(node("h3", pair.task + " · Seed " + pair.seed + (pair.sameId ? " · Same run ID" : "")));
+  if (pair.differentTotals) pane.append(node("p", "Hidden test totals differ."));
+  if (pair.verifier === "different") pane.append(node("p", "Verifier identities differ."));
+  if (pair.verifier === "one-sided") pane.append(node("p", "Verifier identity missing on one side."));
   const grid = node("div", "", "grid");
   for (const [label, r] of [["Baseline", pair.baseline], ["Candidate", pair.candidate]]) {
     const col = node("div");
@@ -110,7 +113,7 @@ function trials() {
   if (rows.length) detail(rows.find((p) => p.outcome === "loss") ?? rows.find((p) => p.outcome === "gain") ?? rows[0]);
 }
 function metrics() {
-  const { first, second, count, gains, losses, issues, passed, sharedIds, pairs } = result;
+  const { first, second, count, gains, losses, issues, passed, sharedIds, pairedSharedIds, pairs } = result;
   ui("metrics").replaceChildren();
   for (const [title, value, note] of [
     ["Baseline solved", first.solved + " / " + count, first.errors + " recorded errors"],
@@ -134,9 +137,12 @@ function metrics() {
     legend.append(node("strong", title + " " + n, id));
   }
   ui("outcomes").replaceChildren(band, legend);
-  ui("reuse").textContent = count + " paired · " + sharedIds + " same IDs · " + (count-sharedIds) + " different IDs";
+  const excluded = sharedIds - pairedSharedIds;
+  ui("reuse").textContent = count + " paired · " + pairedSharedIds + " same IDs · " +
+    (count - pairedSharedIds) + " different IDs" +
+    (excluded ? " · " + excluded + (excluded === 1 ? " ID" : " IDs") + " reused outside paired trials" : "");
   ui("interpretation").textContent = !result.seedSensitivity ?
-    "Incomplete pairs block the decision. Solve counts above use matched trials only." :
+    "Missing or incompatible trials block the decision. Solve counts use matched trials only." :
     result.policy.baseline === result.policy.candidate ?
     "Same model across two imports. Check repeated records and interrupted runs before attributing a change to model quality." :
     "A gain on another task cannot cancel a lost solve. Inspect the matched seed and run status before attributing a regression.";
@@ -170,7 +176,7 @@ function seeds() {
   const note = ui("coverage");
   note.className = "notice warn";
   if (!s) {
-    note.textContent = "Comparison unavailable until missing trials, duplicates or conflicting test totals are resolved.";
+    note.textContent = "Seed analysis needs a complete set of pairs with compatible test totals and verifier identities.";
     return;
   }
   if (!s.errorPairs) note.className = "notice";

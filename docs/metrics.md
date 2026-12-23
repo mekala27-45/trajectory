@@ -253,6 +253,11 @@ once mixes two different things: variation between tasks, which is large and exp
 variation between seeds on the same task, which is what tells you whether a change moved
 the model or moved the dice.
 
+For example, on one seed, task A passes once and fails once while task B fails
+its only run. The tasks score 50% and 0%, giving that seed a 25% solve rate.
+The retry still counts toward total runs and cost. Each task with a defined
+score gets the same weight within its seed.
+
 A metric that is undefined for a run is excluded from its own denominator rather than
 coerced to zero. A group with nothing in it renders `n/a`, never `0.000 +/- 0.000`, because
 a zero there reads as a measurement.

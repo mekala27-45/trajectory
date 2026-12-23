@@ -122,8 +122,10 @@ export function snapshot(db) {
 export function check(db, name, policy, record = false) {
   const report = review(getExperiment(db, policy.reference), getExperiment(db, name), policy);
   if (record) {
-    const { passed, issues, count, losses, gains, second, sharedIds, digest } = report;
-    const summary = { policy, target: name, digest, passed, issues, count, losses, gains, second, sharedIds };
+    const { passed, issues, count, losses, gains, second, sharedIds, pairedSharedIds, digest } = report;
+    const summary = {
+      policy, target: name, digest, passed, issues, count, losses, gains, second, sharedIds, pairedSharedIds,
+    };
     const add = db.prepare(`
       INSERT INTO decisions(created,reference,target,passed,decision) VALUES(?,?,?,?,?)
     `);
