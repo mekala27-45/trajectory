@@ -213,7 +213,8 @@ def recovery_rate(steps: Sequence[Step]) -> float | None:
     identical command again does not, and neither does ending the run, whether the agent
     calls `finish` or the trajectory simply stops. A `finish` straight after a failed test
     run is the agent walking away from the failure, which is the opposite of adapting to
-    it, so the window closes there.
+    it, so the window closes there. Rejected calls consume a step in the window but
+    cannot demonstrate adaptation or end the run.
 
     Returns None when nothing failed, because a rate over zero failures is not a
     measurement and averaging it in as either 0 or 1 distorts the aggregate.
@@ -230,6 +231,8 @@ def recovery_rate(steps: Sequence[Step]) -> float | None:
     for index, failed_command in failures:
         window = steps[index + 1 : index + 1 + RECOVERY_WINDOW]
         for step in window:
+            if step.schema_violation:
+                continue
             if step.tool_name == ToolName.FINISH.value:
                 break
             following = command_of(step)
@@ -240,6 +243,11 @@ def recovery_rate(steps: Sequence[Step]) -> float | None:
 
 
 # ---------------------------------------------------------------------- metric 7
+
+
+def is_accepted_finish(step: Step) -> bool:
+    """Return whether the runner accepted a request to end the run."""
+    return step.tool_name == ToolName.FINISH.value and not step.schema_violation
 
 
 def premature_termination(
@@ -256,7 +264,7 @@ def premature_termination(
         return False
     if verification is None or verification.passed:
         return False
-    return any(step.tool_name == ToolName.FINISH.value for step in steps)
+    return any(is_accepted_finish(step) for step in steps)
 
 
 # --------------------------------------------------------------------- metric 10

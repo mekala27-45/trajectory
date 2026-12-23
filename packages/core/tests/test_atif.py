@@ -16,6 +16,7 @@ from trajectory_core.atif import (
     validate,
 )
 from trajectory_core.models import FailureModeId, Run, SandboxBackend
+from trajectory_core.scoring import recovery_rate
 from trajectory_core.testing import make_run, make_task, make_verification
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -74,7 +75,14 @@ class TestRoundTrip:
             assert back.status == run.status
             assert {hit.id for hit in back.failure_modes} == {hit.id for hit in run.failure_modes}
             assert back.score is not None and run.score is not None
-            assert back.score.model_dump() == run.score.model_dump(), run.id
+            rejected = [s.schema_violation for s in run.steps]
+            assert [s.schema_violation for s in back.steps] == rejected, run.id
+            # ATIF scores imported steps under today's rules. The stored panel predates
+            # the rejected-call fix. Recompute only that field from the original steps.
+            expected = run.score.model_dump()
+            if any(rejected):
+                expected["recovery_rate"] = recovery_rate(run.steps)
+            assert back.score.model_dump() == expected, run.id
             # The verification record survives: counts, exit code and parse flag. Rebuilding
             # it from counts alone used to turn the timed-out Go run, 7 of 10 with exit 124,
             # into a solved 7 of 7.
@@ -87,6 +95,16 @@ class TestRoundTrip:
                 assert back.verification.exit_code == run.verification.exit_code
                 assert back.verification.parse_ok == run.verification.parse_ok
                 assert back.verification.passed == run.verification.passed
+
+    def test_import_rescores_rejected_calls_in_the_panel(self, recorded: list[Run]):
+        # Both failed commands in this run are followed by two rejected calls.
+        run = next(r for r in recorded if r.id == "01a170ec-49e8-70b8-8274-74cce531f2ba")
+        task = _task_for(run)
+        assert run.score is not None and run.score.recovery_rate == 1.0
+        back = atif_to_run(run_to_atif(run, task), task)
+        assert back.score is not None and back.score.failed_commands == 2
+        assert back.score.recovery_rate == 0.0
+        assert run.score.recovery_rate == 1.0
 
     def test_invalid_verifier_identity_cannot_turn_a_failed_run_into_a_solve(self):
         task = make_task(expected_tests=4)
