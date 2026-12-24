@@ -178,6 +178,11 @@ actually cares about: a model that is cheap per call and needs four attempts is 
 Offline scripted policies report a true zero rather than a synthetic price, so the
 published spend figure is not an estimate dressed up as a measurement.
 
+The API saves the sum of the step costs when it ingests a run. The leaderboard and
+`GET /v1/runs/{id}?include_steps=false` use that same total without fetching the steps.
+Failed attempts count toward spend. If a model solves no tasks, its total still appears
+and its cost per solved run is null.
+
 ### Tokens, model latency and the estimated cost
 
 Every model call is recorded on the step that carries it: the input and output tokens the

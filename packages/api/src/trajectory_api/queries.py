@@ -282,6 +282,17 @@ def list_run_summaries(
     return [_summary(row, modes.get(row.id, [])) for row in rows]
 
 
+class _SummaryRun(Run):
+    """A database read that deliberately omits the trajectory."""
+
+    @property
+    def total_cost_usd(self) -> float:
+        """Use the step sum persisted at ingest when the steps are omitted."""
+        if self.score is not None:
+            return self.score.cost_usd
+        return super().total_cost_usd
+
+
 def reconstruct_runs(summaries: list[RunSummary]) -> list[Run]:
     """Rebuild the minimum `Run` objects the core aggregation needs.
 
@@ -312,7 +323,7 @@ def reconstruct_runs(summaries: list[RunSummary]) -> list[Run]:
             failed_commands=0,
         )
         runs.append(
-            Run(
+            _SummaryRun(
                 id=summary.id,
                 task_id=summary.task_id,
                 suite=summary.suite,
@@ -407,7 +418,8 @@ def get_run(session: Session, run_id: str, *, with_steps: bool = True) -> Run | 
         for hit in session.exec(hits_statement)
     ]
 
-    return Run(
+    run_type = Run if with_steps else _SummaryRun
+    return run_type(
         id=row.id,
         schema_version=row.schema_version,
         task_id=row.task_id,

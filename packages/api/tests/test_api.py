@@ -16,7 +16,6 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session
 
 from trajectory_api.db import engine
-from trajectory_api.queries import list_run_summaries, reconstruct_runs
 from trajectory_api.security import RateLimiter, bearer_token, token_matches
 from trajectory_core.aggregate import leaderboard
 from trajectory_core.models import SandboxBackend
@@ -318,15 +317,34 @@ class TestReadRoutes:
 
     def test_the_leaderboard_matches_what_the_cli_computes(self, client: TestClient, auth):
         """One implementation of the arithmetic, so the terminal and the site agree."""
-        runs = [build_run(seed=seed, solved=seed != 2) for seed in range(3)]
+        runs = [
+            build_run(seed=0, cost=0.20),
+            build_run(seed=1, cost=0.15),
+            build_run(seed=2, solved=False, cost=0.10),
+        ]
+        expected = leaderboard(runs)
         ingest(client, auth, runs)
-        with Session(engine()) as session:
-            expected = leaderboard(reconstruct_runs(list_run_summaries(session)))
         served = client.get("/v1/leaderboard").json()["rows"]
         assert served[0]["solve_rate"]["mean"] == pytest.approx(expected[0].solve_rate.mean)
         assert served[0]["step_efficiency"]["mean"] == pytest.approx(
             expected[0].step_efficiency.mean
         )
+        assert served[0]["total_cost_usd"] == expected[0].total_cost_usd == 0.45
+        assert served[0]["mean_cost_usd"] == expected[0].mean_cost_usd == 0.15
+        assert served[0]["cost_per_solved_usd"] == expected[0].cost_per_solved_usd == 0.225
+        assert client.get("/v1/index").json()["total_cost_usd"] == served[0]["total_cost_usd"]
+
+    def test_paid_models_with_equal_solve_rates_sort_by_cost(self, client: TestClient, auth):
+        runs = [
+            build_run(model="a-expensive", cost=0.20),
+            build_run(model="z-cheap", cost=0.05),
+            build_run(model="no-solves", solved=False, cost=0.10),
+        ]
+        ingest(client, auth, runs)
+        rows = client.get("/v1/leaderboard").json()["rows"]
+        assert [row["model"] for row in rows] == ["z-cheap", "a-expensive", "no-solves"]
+        assert [row["cost_per_solved_usd"] for row in rows] == [0.05, 0.20, None]
+        assert rows[-1]["total_cost_usd"] == 0.10
 
     def test_a_missing_task_is_a_404(self, client: TestClient):
         assert client.get("/v1/tasks/nope/results").status_code == 404
@@ -382,10 +400,17 @@ class TestReadRoutes:
         assert page["steps"][0]["model_latency_ms"] == 1_234
 
     def test_steps_can_be_omitted_for_a_lighter_response(self, client: TestClient, auth):
-        run = build_run(steps=5)
+        run = build_run(steps=5, cost=0.125)
+        # The stored total comes from the steps even if the submitted score is stale.
+        assert run.score is not None
+        run.score.cost_usd = 9.0
         ingest(client, auth, [run])
+        full = client.get(f"/v1/runs/{run.id}").json()
         body = client.get(f"/v1/runs/{run.id}?include_steps=false").json()
         assert body["steps"] == []
+        assert len(full["steps"]) == 5
+        assert body["total_cost_usd"] == full["total_cost_usd"] == 0.125
+        assert body["score"]["cost_usd"] == 0.125
 
     def test_a_trajectory_is_paginated(self, client: TestClient, auth):
         run = build_run(steps=7)
