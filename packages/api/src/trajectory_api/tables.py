@@ -129,6 +129,7 @@ class RunRow(SQLModel, table=True):
     tests_passed: int
     tests_total: int
     verification_exit_code: int | None = Field(default=None)
+    verification_duration_ms: int | None = Field(default=None)
     verification_parse_ok: bool = Field(default=True)
     verifier_sha256: str | None = Field(default=None, max_length=64)
     verification_canary: str | None = Field(default=None, max_length=64)

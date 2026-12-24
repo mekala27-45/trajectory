@@ -70,6 +70,7 @@ def store_run(session: Session, run: Run, *, bundle_id: str | None = None) -> No
             tests_total=verification.tests_total if verification else 0,
             verifier_sha256=verification.verifier_sha256 if verification else None,
             verification_exit_code=verification.exit_code if verification else None,
+            verification_duration_ms=verification.duration_ms if verification else None,
             verification_parse_ok=verification.parse_ok if verification else True,
             verification_canary=verification.canary if verification else None,
             verification_tampered=verification.tampered if verification else False,
@@ -418,6 +419,23 @@ def get_run(session: Session, run_id: str, *, with_steps: bool = True) -> Run | 
         for hit in session.exec(hits_statement)
     ]
 
+    # The exit code is required on a verification. Zero is a real result,
+    # including when the test output could not be parsed.
+    verification = None
+    if row.verification_exit_code is not None:
+        verification = Verification(
+            passed=row.solved,
+            tests_passed=row.tests_passed,
+            tests_total=row.tests_total,
+            verifier_sha256=row.verifier_sha256,
+            stderr_tail=row.stderr_tail,
+            duration_ms=row.verification_duration_ms or 0,
+            exit_code=row.verification_exit_code,
+            parse_ok=row.verification_parse_ok,
+            canary=row.verification_canary,
+            tampered=row.verification_tampered,
+        )
+
     run_type = Run if with_steps else _SummaryRun
     return run_type(
         id=row.id,
@@ -429,18 +447,7 @@ def get_run(session: Session, run_id: str, *, with_steps: bool = True) -> Run | 
         finished_at=row.finished_at,
         status=RunStatus(row.status),
         steps=steps,
-        verification=Verification(
-            passed=row.solved,
-            tests_passed=row.tests_passed,
-            tests_total=row.tests_total,
-            verifier_sha256=row.verifier_sha256,
-            stderr_tail=row.stderr_tail,
-            duration_ms=0,
-            exit_code=row.verification_exit_code if row.verification_exit_code is not None else 0,
-            parse_ok=row.verification_parse_ok,
-            canary=row.verification_canary,
-            tampered=row.verification_tampered,
-        ),
+        verification=verification,
         score=TrajectoryScore(
             solved=row.solved,
             partial_credit=row.partial_credit,

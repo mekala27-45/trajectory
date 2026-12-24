@@ -18,7 +18,7 @@ from sqlmodel import Session
 from trajectory_api.db import engine
 from trajectory_api.security import RateLimiter, bearer_token, token_matches
 from trajectory_core.aggregate import leaderboard
-from trajectory_core.models import SandboxBackend
+from trajectory_core.models import RunStatus, SandboxBackend
 from trajectory_core.scoring import score
 from trajectory_core.testing import make_task
 
@@ -363,6 +363,50 @@ class TestReadRoutes:
         assert body["image_id"] == run.image_id
         assert body["runner_fingerprint"]["sandbox_backend"] == "docker"
         assert body["score"]["step_efficiency"] is not None
+
+    def test_missing_verification_stays_absent_in_both_run_views(self, client: TestClient, auth):
+        run = build_run(status=RunStatus.ERROR, solved=False)
+        run.verification = None
+        ingest(client, auth, [run])
+        for suffix in ("", "?include_steps=false"):
+            body = client.get(f"/v1/runs/{run.id}{suffix}").json()
+            assert body["verification"] is None
+            assert body["solved"] is False
+
+    @pytest.mark.parametrize(("exit_code", "duration_ms"), [(0, 137), (1, 0)])
+    def test_unparsed_verification_keeps_its_timing_and_exit_code(
+        self, client: TestClient, auth, exit_code, duration_ms
+    ):
+        run = build_run(solved=False)
+        assert run.verification is not None
+        run.verification.tests_passed = 0
+        run.verification.tests_total = 0
+        run.verification.parse_ok = False
+        run.verification.exit_code = exit_code
+        run.verification.duration_ms = duration_ms
+        ingest(client, auth, [run])
+        for suffix in ("", "?include_steps=false"):
+            body = client.get(f"/v1/runs/{run.id}{suffix}").json()
+            assert body["verification"] == run.verification.model_dump(mode="json")
+            assert body["solved"] is False
+
+    def test_older_verified_runs_remain_readable_without_timing(self, client: TestClient, auth):
+        from trajectory_api.tables import RunRow
+
+        run = build_run()
+        ingest(client, auth, [run])
+        with Session(engine()) as session:
+            row = session.get(RunRow, run.id)
+            assert row is not None
+            assert run.verification is not None
+            assert row.verification_duration_ms == run.verification.duration_ms
+            row.verification_duration_ms = None
+            session.commit()
+        for suffix in ("", "?include_steps=false"):
+            body = client.get(f"/v1/runs/{run.id}{suffix}").json()
+            assert body["verification"]["duration_ms"] == 0
+            assert body["verification"]["exit_code"] == 0
+            assert body["solved"] is True
 
     def test_verifier_identity_reaches_both_run_views(self, client: TestClient, auth):
         run = build_run(steps=3)
