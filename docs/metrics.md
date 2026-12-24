@@ -35,6 +35,16 @@ in a passing state. Conflating "the loop ended cleanly" with "the task was solve
 most common bug in harnesses of this kind, so the two are separate fields and there is a
 test asserting they can disagree.
 
+Both `GET /v1/runs/{id}` and its `?include_steps=false` view return
+`verification: null` when the verifier never ran. A completed command keeps its exit
+code and duration, even if the output parser found no tests. An exit code of zero
+alone does not establish a solve.
+
+The API container applies the verification timing migration on startup. With a
+separate migration step, run `alembic upgrade head` from `packages/api` before
+starting the updated service. Older verified rows have no recorded duration and
+keep the previous API value of zero milliseconds.
+
 ## 2. partial_credit
 
 ```
