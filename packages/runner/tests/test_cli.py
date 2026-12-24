@@ -15,8 +15,8 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from trajectory_core.models import Run
-from trajectory_runner.cli import app
+from trajectory_core.models import Run, SandboxBackend
+from trajectory_runner import cli
 
 runner = CliRunner()
 REPO = Path(__file__).resolve().parents[3]
@@ -50,7 +50,7 @@ def invoke(*args: str, env: dict[str, str] | None = None) -> Invocation:
     An assertion about content should not be able to fail because of colour.
     """
     merged = {**os.environ, "NO_COLOR": "1", "COLUMNS": "200", **(env or {})}
-    result = runner.invoke(app, list(args), env=merged, catch_exceptions=False)
+    result = runner.invoke(cli.app, list(args), env=merged, catch_exceptions=False)
     return Invocation(
         exit_code=result.exit_code,
         output=_ANSI.sub("", result.output),
@@ -200,23 +200,47 @@ class TestBackendSelection:
         assert result.exit_code == 1
         assert "not isolated and is off by default" in result.output
 
-    def test_asking_for_docker_when_there_is_none_is_an_error_not_a_fallback(self):
-        from trajectory_runner.sandbox import docker_available
-
-        if docker_available():
-            pytest.skip("a Docker daemon is reachable here")
+    @pytest.mark.parametrize(
+        ("backend_args", "allow_local"),
+        [
+            pytest.param(("--backend", "docker"), "1", id="explicit-docker"),
+            pytest.param((), "", id="no-local-opt-in"),
+        ],
+    )
+    def test_missing_docker_refuses_unapproved_fallback(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        backend_args: tuple[str, ...],
+        allow_local: str,
+    ):
+        monkeypatch.setattr(cli, "docker_available", lambda: False)
+        out = tmp_path / "runs"
         result = invoke(
             "run",
             "--task",
             "py-failing-suite-01",
-            "--backend",
-            "docker",
+            *backend_args,
             "--tasks-root",
             str(REPO / "tasks"),
-            env={"TRAJECTORY_ALLOW_LOCAL_SANDBOX": "1"},
+            "--out",
+            str(out),
+            env={"TRAJECTORY_ALLOW_LOCAL_SANDBOX": allow_local},
         )
         assert result.exit_code == 1
         assert "no Docker daemon" in result.output
+        assert not out.exists()
+
+    @pytest.mark.parametrize(
+        ("available", "expected"),
+        [(True, SandboxBackend.DOCKER), (False, SandboxBackend.LOCAL)],
+    )
+    def test_local_opt_in_still_prefers_docker(
+        self, monkeypatch: pytest.MonkeyPatch, available: bool, expected: SandboxBackend
+    ):
+        monkeypatch.setenv("TRAJECTORY_ALLOW_LOCAL_SANDBOX", "1")
+        monkeypatch.setattr(cli, "docker_available", lambda: available)
+        assert cli.resolve_backend(None) is expected
 
 
 class TestRunAndInspect:
