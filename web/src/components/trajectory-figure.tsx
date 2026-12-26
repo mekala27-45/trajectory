@@ -1,3 +1,4 @@
+import { StepDeck } from "./step-deck";
 import Link from "next/link";
 
 import type { Run, Step } from "@/lib/types";
@@ -409,6 +410,17 @@ export function TrajectoryFigure({
           last dot: {story.finishedRed ? "called finish" : "stopped"}, {tests}
         </li>
       </ul>
+      {steps > 0 && (
+        <StepDeck events={run.steps.map((step) => ({
+          tool: step.tool_name,
+          duration: step.duration_ms,
+          code: step.exit_code,
+          state: story.malformed.includes(step.index) ? "Malformed call" :
+            story.failed.includes(step.index) ? "Command failed" :
+            step.tool_name === "finish" ? "Finish requested" : "Tool call",
+          adapted: story.adapted.includes(step.index),
+        }))} />
+      )}
       <figcaption className="mt-3 flex max-w-[72ch] flex-col gap-1.5 text-[13px] leading-relaxed text-muted">
         <span>
           A real run from this dataset, drawn step by step: <b className="text-fg">{model}</b> on{" "}
